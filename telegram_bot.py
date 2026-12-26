@@ -1,0 +1,139 @@
+import threading
+import time
+from io import BytesIO
+
+import requests
+from PIL import Image
+
+from coach import apply_suggestion, report
+from messages import COMMANDS, Message, brawlers_message, coach_buttons, coach_message, help_message, quests_message, status_message
+from quests import load_snapshot
+from utils import load_toml_as_dict
+
+POLL_SECONDS = 25
+RETRY_SECONDS = 10
+COMMANDS = {**COMMANDS, "screen": "Same as /screenshot", "brawlers": "Your brawler list and its goals"}
+
+
+class TelegramBot:
+    def __init__(self, bot):
+        self.bot = bot
+        self.offset = None
+        self.registered_token = None
+
+    @staticmethod
+    def credentials():
+        config = load_toml_as_dict("cfg/webhook_config.toml", cache=False)
+        return str(config.get("telegram_token", "")).strip(), str(config.get("telegram_chat_id", "")).strip()
+
+    @staticmethod
+    def call(token, method, timeout=15, **kwargs):
+        response = requests.post(f"https://api.telegram.org/bot{token}/{method}", timeout=timeout, **kwargs)
+        data = response.json()
+        if not data.get("ok"):
+            raise RuntimeError(f"{method}: {response.status_code} {data.get('description', '')}")
+        return data["result"]
+
+    def send(self, token, chat_id, message):
+        self.call(token, "sendMessage", data={"chat_id": chat_id, "text": message.telegram(), "parse_mode": "HTML"})
+
+    def show_coach(self, token, chat_id, message_id=None):
+        current = report()
+        payload = {"chat_id": chat_id, "text": coach_message(current).telegram(), "parse_mode": "HTML", "reply_markup": {"inline_keyboard": [
+            [{"text": text, "callback_data": f"coach:{int(on)}:{key}"}] for text, key, on in coach_buttons(current)]}}
+        if message_id is None:
+            self.call(token, "sendMessage", json=payload)
+            return
+        try:
+            self.call(token, "editMessageText", json={**payload, "message_id": message_id})
+        except RuntimeError as e:
+            if "not modified" not in str(e):
+                raise
+
+    def handle_button(self, token, chat_id, query):
+        message = query.get("message") or {}
+        if str(message.get("chat", {}).get("id")) != chat_id:
+            return
+        action, _, rest = str(query.get("data", "")).partition(":")
+        on, _, key = rest.partition(":")
+        if action != "coach":
+            return
+        try:
+            apply_suggestion(key, on == "1")
+            answer = "Applied: it counts from the next choice of brawler." if on == "1" else "Undone."
+        except ValueError:
+            answer = "This suggestion is no longer available."
+        self.call(token, "answerCallbackQuery", json={"callback_query_id": query["id"], "text": answer})
+        self.show_coach(token, chat_id, message.get("message_id"))
+
+    def send_screenshot(self, token, chat_id):
+        window_controller = self.bot.window_controller
+        frame = window_controller.get_latest_frame()[0] if window_controller else None
+        if frame is None:
+            self.send(token, chat_id, Message("No screenshot").add("QuestPilot is not running, so there is no game screen to show."))
+            return
+        image = BytesIO()
+        Image.fromarray(frame).save(image, format="JPEG", quality=90)
+        image.seek(0)
+        self.call(token, "sendPhoto", timeout=30, files={"photo": ("screenshot.jpg", image, "image/jpeg")},
+                  data={"chat_id": chat_id, "caption": time.strftime("Brawl Stars at %H:%M:%S")})
+
+    def handle(self, token, chat_id, message):
+        if str(message.get("chat", {}).get("id")) != chat_id:
+            return
+        text = str(message.get("text", "")).strip()
+        if not text.startswith("/"):
+            return
+        command = text.split()[0][1:].split("@")[0].lower()
+        if command in ("screenshot", "screen"):
+            self.send_screenshot(token, chat_id)
+        elif command == "coach":
+            self.show_coach(token, chat_id)
+        else:
+            self.send(token, chat_id, self.answer(command))
+
+    def answer(self, command):
+        runtime = self.bot.runtime_manager.get_status()
+        if command == "quests":
+            return quests_message(load_snapshot(), runtime["session_started_at"])
+        if command == "status":
+            session = self.bot.data_service.get_match_history_payload()["session_summary"]
+            return status_message(runtime, session, load_snapshot(), self.bot.data_service.get_queue_data())
+        if command == "brawlers":
+            return brawlers_message(self.bot.data_service.get_queue_data())
+        return help_message(COMMANDS)
+
+    def poll(self, token, chat_id):
+        if self.registered_token != token:
+            self.call(token, "setMyCommands", json={"commands": [
+                {"command": name, "description": description} for name, description in COMMANDS.items()]})
+            self.offset = None
+            self.registered_token = token
+            print("Telegram commands ready.")
+        updates = self.call(token, "getUpdates", timeout=POLL_SECONDS + 10, json={
+            "offset": self.offset, "timeout": POLL_SECONDS, "allowed_updates": ["message", "callback_query"]})
+        for update in updates:
+            self.offset = update["update_id"] + 1
+            if "callback_query" in update:
+                self.handle_button(token, chat_id, update["callback_query"])
+            else:
+                self.handle(token, chat_id, update.get("message") or {})
+
+    def run(self):
+        while True:
+            token, chat_id = self.credentials()
+            if not token or not chat_id:
+                time.sleep(RETRY_SECONDS)
+                continue
+            try:
+                self.poll(token, chat_id)
+            except RuntimeError as e:
+                print(f"Telegram commands: {e}")
+                time.sleep(RETRY_SECONDS)
+            except Exception as e:
+                # Only the type: the text of a requests error holds the URL, and with it the token.
+                print(f"Telegram commands: {type(e).__name__}")
+                time.sleep(RETRY_SECONDS)
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True, name="pyla-telegram-bot").start()

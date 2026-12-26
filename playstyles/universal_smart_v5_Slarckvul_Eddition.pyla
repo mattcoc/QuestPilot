@@ -1,0 +1,553 @@
+{"name": "Slarckvul RUSH mode - Aggressive", "description": "Feita para Obliterar, Boa pra brawlers com muito dano e com time to kill rapido", "brawlers": ["all"], "gamemodes": ["all"], "author": "Slarck-Steam", "date": "2026-05-11"}
+
+# ═══════════════════════════════════════════════════════
+#  SETUP
+# ═══════════════════════════════════════════════════════
+
+_brawler_name = brawler or current_brawler
+brawler_info = brawlers_info.get(_brawler_name)
+
+if not brawler_info:
+    raise ValueError(f"Brawler '{_brawler_name}' not found in brawlers_info.")
+
+persistent_data.setdefault("time_since_holding_attack", None)
+persistent_data.setdefault("last_gadget_use", 0.0)
+persistent_data.setdefault("roam_move", None)
+persistent_data.setdefault("roam_until", 0.0)
+persistent_data.setdefault("last_gas_seen", 0.0)
+persistent_data.setdefault("resting_until", 0.0)
+
+ROAM_SECONDS = 0.6
+SHOWDOWN_MEMORY_SECONDS = 60.0
+FIGHTING = objective in ("damage", "defeat")
+RETREAT_HEALTH = {"damage": 0.45, "heal": 0.5}.get(objective, 0.35) * tuning.get("retreat", 1.0)
+DISTANCE = tuning.get("distance", 1.0)
+REACH = 1.2 if objective == "damage" else 1.0
+LEAVE_FOR_BALL = 0.6 * tuning.get("ball", 1.0)
+WOUNDED = 0.85
+TANKS = ["ash", "bull", "darryl", "frank", "buster", "hank"]
+
+must_hold = must_brawler_hold_attack(_brawler_name, brawlers_info)
+
+safe_range, attack_range, super_range = get_brawler_range(_brawler_name)
+player_pos = get_entity_pos(player_data)
+
+movement = (0, 0)
+
+
+# ═══════════════════════════════════════════════════════
+#  VECTOR / MOVEMENT HELPERS
+# ═══════════════════════════════════════════════════════
+
+def vec_len(x, y):
+    return math.sqrt(x * x + y * y)
+
+def normalize_move(x, y, radius=JOYSTICK_RADIUS):
+    length = vec_len(x, y)
+    if length <= 0:
+        return (0, 0)
+    scale = radius / length
+    return (x * scale, y * scale)
+
+def is_blocked(move):
+    return is_path_blocked(player_data, move, walls)
+
+path_moves = []
+
+def path_move(target_pos):
+    move = path_toward(target_pos)
+    if move is None:
+        return move_toward(target_pos)
+    path_moves.append(move)
+    return move
+
+def first_unblocked(moves, fallback=None):
+    moves = [move for move in moves if move[0] or move[1]]
+    for move in moves:
+        if not is_blocked(move):
+            return move
+    if fallback is not None:
+        return fallback
+    if moves:
+        return moves[0]
+    return (0, 0)
+
+def move_toward(target_pos):
+    dx = target_pos[0] - player_pos[0]
+    dy = target_pos[1] - player_pos[1]
+    full = normalize_move(dx, dy)
+    x_only = normalize_move(dx, 0)
+    y_only = normalize_move(0, dy)
+    return first_unblocked([full, x_only, y_only], full)
+
+def move_away_from(target_pos):
+    dx = player_pos[0] - target_pos[0]
+    dy = player_pos[1] - target_pos[1]
+    full = normalize_move(dx, dy)
+    x_only = normalize_move(dx, 0)
+    y_only = normalize_move(0, dy)
+    return first_unblocked([full, x_only, y_only], full)
+
+def strafe_around(target_pos):
+    dx = target_pos[0] - player_pos[0]
+    dy = target_pos[1] - player_pos[1]
+    side = 1 if int(time.time() / 2) % 2 == 0 else -1
+    sx = -dy * side
+    sy = dx * side
+    full = normalize_move(sx, sy)
+    reverse = normalize_move(-sx, -sy)
+    return first_unblocked([full, reverse], full)
+
+def current_roam():
+    move = persistent_data["roam_move"]
+    if move and time.time() < persistent_data["roam_until"] and not is_blocked(move):
+        return move
+    return None
+
+def random_safe_movement():
+    move = current_roam()
+    if move:
+        return move
+    r = JOYSTICK_RADIUS
+    options = [(0, -r), (0, r), (-r, 0), (r, 0)]
+    options += [normalize_move(x, y) for x in (-r, r) for y in (-r, r)]
+    random.shuffle(options)
+    move = first_unblocked(options, get_random_movement())
+    persistent_data["roam_move"] = move
+    persistent_data["roam_until"] = time.time() + ROAM_SECONDS
+    return move
+
+
+# ═══════════════════════════════════════════════════════
+#  ARCHETYPE DETECTION
+# ═══════════════════════════════════════════════════════
+
+ignores_walls = brawler_info.get("ignore_walls_for_attacks", False)
+
+def detect_archetype():
+    ar = float(brawler_info.get("attack_range", attack_range or 400))
+    sr = float(brawler_info.get("safe_range", safe_range or 200))
+
+    if _brawler_name in TANKS:
+        return "TANK"
+    if sr == 0.0 and ar <= 256:
+        return "ASSASSIN"
+    if ignores_walls:
+        return "LOBS"
+    if ar >= 600:
+        return "SNIPER"
+    return "RANGED"
+
+archetype = detect_archetype()
+
+
+# ═══════════════════════════════════════════════════════
+#  ATTACK HELPERS
+# ═══════════════════════════════════════════════════════
+
+def do_attack():
+    if not must_hold:
+        attack()
+        return
+
+    hold_attack_time = float(brawler_info.get("hold_attack", 0.0))
+
+    if persistent_data["time_since_holding_attack"] is None:
+        persistent_data["time_since_holding_attack"] = time.time()
+        attack(touch_up=False, touch_down=True)
+
+    elif time.time() - persistent_data["time_since_holding_attack"] >= hold_attack_time:
+        attack(touch_up=True, touch_down=False)
+        persistent_data["time_since_holding_attack"] = None
+
+def try_use_super(enemy_coords, enemy_distance):
+    if not is_super_ready:
+        return
+
+    if persistent_data["time_since_holding_attack"] is not None:
+        return
+
+    super_type = brawler_info.get("super_type", "damage")
+    enemy_hittable = is_enemy_hittable(player_pos, enemy_coords, walls, "super")
+
+    if _brawler_name in ["stu", "surge"]:
+        reach = super_range + attack_range
+    elif super_type in ["spawnable", "other"]:
+        reach = max(super_range, attack_range)
+    else:
+        reach = super_range
+
+    if enemy_hittable and enemy_distance <= reach:
+        if is_hypercharge_ready:
+            use_hypercharge()
+        use_super()
+
+def is_picking_up_ball():
+    position, holder = get_ball()
+    return position is not None and holder is None and get_distance(position, player_pos) < TILE_SIZE * 1.8
+
+def try_attack(enemy_coords, enemy_distance):
+    if enemy_distance > attack_range or is_picking_up_ball():
+        return False
+
+    if persistent_data.get("aim_at") == enemy_coords and not must_hold:
+        if ignores_walls or not lead_attack(enemy_coords):
+            aim_attack(enemy_coords)
+        return True
+
+    enemy_hittable = is_enemy_hittable(player_pos, enemy_coords, walls, "attack")
+
+    if enemy_hittable or ignores_walls:
+        if is_gadget_ready and persistent_data["time_since_holding_attack"] is None:
+            if time.time() - persistent_data["last_gadget_use"] > 3.0:
+                use_gadget()
+                persistent_data["last_gadget_use"] = time.time()
+
+        if must_hold or ignores_walls or not lead_attack(enemy_coords):
+            do_attack()
+        return True
+
+    return False
+
+
+# ═══════════════════════════════════════════════════════
+#  HOLD ATTACK AUTO-RELEASE
+# ═══════════════════════════════════════════════════════
+
+if must_hold and persistent_data["time_since_holding_attack"] is not None:
+    hold_limit = float(brawler_info.get("hold_attack", 0.0)) + seconds_to_hold_attack_after_reaching_max
+    if time.time() - persistent_data["time_since_holding_attack"] >= hold_limit:
+        attack(touch_up=True, touch_down=False)
+        persistent_data["time_since_holding_attack"] = None
+
+
+# ═══════════════════════════════════════════════════════
+#  POISON GAS
+# ═══════════════════════════════════════════════════════
+
+def avoid_poison_gas():
+    poison_gas = is_there_poison_gas(player_data)
+    x = 0
+    y = 0
+
+    if poison_gas["up"] or poison_gas["down"]:
+        if poison_gas["up"] > poison_gas["down"]:
+            y = JOYSTICK_RADIUS
+        else:
+            y = -JOYSTICK_RADIUS
+
+    if poison_gas["left"] or poison_gas["right"]:
+        if poison_gas["left"] > poison_gas["right"]:
+            x = JOYSTICK_RADIUS
+        else:
+            x = -JOYSTICK_RADIUS
+
+    if x == 0 and y == 0:
+        return None
+
+    persistent_data["last_gas_seen"] = time.time()
+    move = normalize_move(x, y)
+    r = JOYSTICK_RADIUS
+    side_x = r if poison_gas["left"] >= poison_gas["right"] else -r
+    side_y = r if poison_gas["up"] > poison_gas["down"] else -r
+    escapes = [move, (x, 0), (0, y)]
+    if x == 0:
+        escapes += [(side_x, 0), (-side_x, 0)]
+    if y == 0:
+        escapes += [(0, side_y), (0, -side_y)]
+    return first_unblocked(escapes, move)
+
+
+# ═══════════════════════════════════════════════════════
+#  NO ENEMY / EXPLORATION
+# ═══════════════════════════════════════════════════════
+
+def no_enemy_movement():
+    closest_teammate_coords, teammate_distance = find_closest_teammate(
+        teammate_data, player_pos, walls
+    )
+
+    if closest_teammate_coords is not None:
+        if teammate_distance is None or teammate_distance > TILE_SIZE * 3:
+            return move_toward(closest_teammate_coords)
+
+    roam = current_roam()
+    if roam:
+        return roam
+
+    if time.time() - persistent_data["last_gas_seen"] < SHOWDOWN_MEMORY_SECONDS:
+        center = (960 * width_ratio, 540 * height_ratio)
+        if get_distance(center, player_pos) > TILE_SIZE * 2:
+            return move_toward(center)
+        return random_safe_movement()
+
+    forward = (0, -JOYSTICK_RADIUS)
+    if not is_blocked(forward):
+        return forward
+
+    return random_safe_movement()
+
+
+# ═══════════════════════════════════════════════════════
+#  TARGET SELECTION
+# ═══════════════════════════════════════════════════════
+
+def enemy_in_reach(enemy):
+    coords = get_entity_pos(enemy)
+    return get_distance(coords, player_pos) <= attack_range and is_enemy_hittable(player_pos, coords, walls, "attack")
+
+def target_value(enemy):
+    coords = get_entity_pos(enemy)
+    health = get_health(enemy)
+    value = (0.8 if health is None else health) + 0.5 * get_distance(coords, player_pos) / attack_range
+    if objective == "win":
+        if ball_holder == "enemy" and get_distance(coords, ball_pos) < TILE_SIZE * 2:
+            value -= 1.0
+        if [mate for mate in teammate_data if get_distance(coords, get_entity_pos(mate)) < TILE_SIZE * 4]:
+            value -= 0.2
+    return value
+
+def pick_objective_target():
+    persistent_data["aim_at"] = None
+    in_reach = [enemy for enemy in enemy_brawler_data if enemy_in_reach(enemy)]
+    if objective not in ("win", "defeat") or len(in_reach) < 2:
+        return None
+    best = min(in_reach, key=target_value)
+    nearest = min(in_reach, key=lambda enemy: get_distance(get_entity_pos(enemy), player_pos))
+    if best is nearest or target_value(best) > target_value(nearest) - 0.25:
+        return None
+    persistent_data["aim_at"] = get_entity_pos(best)
+    return find_closest_enemy([best], player_pos, walls, "attack")
+
+def pick_target():
+    chosen = pick_objective_target()
+    if chosen:
+        return chosen
+    if is_there_enemy(enemy_brawler_data):
+        coords, distance = find_closest_enemy(enemy_brawler_data, player_pos, walls, "attack")
+        if coords is not None and distance <= attack_range and is_enemy_hittable(player_pos, coords, walls, "attack"):
+            return coords, distance
+    return find_closest_enemy(enemy_data, player_pos, walls, "attack")
+
+
+# ═══════════════════════════════════════════════════════
+#  BRAWL BALL
+# ═══════════════════════════════════════════════════════
+
+KICK_TILES = 9.0
+
+ball_pos, ball_holder = get_ball()
+if ball_pos is not None:
+    persistent_data["ball_seen_at"] = time.time()
+
+def search_ball():
+    if time.time() - persistent_data.get("ball_seen_at", 0.0) > 25.0:
+        return None
+    return path_move((screen_width * 0.5, screen_height * (0.8 if goal is not None else 0.12)))
+
+def carry_ball():
+    if goal is None:
+        return path_move((screen_width * 0.5, screen_height * 0.06))
+    x, line, half_width = goal
+    target_y = line - TILE_SIZE * 1.4
+    for side in (0, 0.3, -0.3, 0.75, -0.75):
+        spot = (x + side * half_width, target_y)
+        if get_distance(spot, player_pos) < TILE_SIZE * KICK_TILES and is_shot_clear(spot, walls):
+            kick_ball(spot)
+            break
+    return path_move((x, target_y))
+
+def is_outnumbered():
+    near = [e for e in enemy_brawler_data if get_distance(get_entity_pos(e), ball_pos) < attack_range * 0.8]
+    helpers = [t for t in teammate_data if get_distance(get_entity_pos(t), ball_pos) < attack_range * 0.8]
+    return len(near) >= 2 and len(near) > len(helpers)
+
+def ball_movement():
+    if ball_holder == "teammate" and objective == "win":
+        return path_move((ball_pos[0], ball_pos[1] - TILE_SIZE * 2.5))
+    if ball_holder == "teammate" or is_outnumbered():
+        return None
+    return path_move(ball_pos)
+
+def drop_ball():
+    if not FIGHTING or enemy_coords is None or enemy_distance > attack_range:
+        return False
+    ahead = (player_pos[0], max(0, player_pos[1] - TILE_SIZE * 6))
+    kick_ball((goal[0], goal[1] - TILE_SIZE * 1.4) if goal is not None else ahead)
+    return True
+
+
+# ═══════════════════════════════════════════════════════
+#  HEALING
+# ═══════════════════════════════════════════════════════
+
+heals = brawler_info.get("heals")
+
+def wounded_teammate():
+    wounded = []
+    for mate in teammate_data:
+        health = get_health(mate)
+        if health is not None and health < WOUNDED:
+            coords = get_entity_pos(mate)
+            wounded.append((health + 0.3 * get_distance(coords, player_pos) / max(attack_range, 1), coords))
+    return min(wounded)[1] if wounded else None
+
+def heal_teammate(coords):
+    distance = get_distance(coords, player_pos)
+    if heals == "super" and is_super_ready and distance <= max(super_range, TILE_SIZE * 3):
+        use_super()
+    if heals == "attack" and distance <= attack_range and is_enemy_hittable(player_pos, coords, walls, "attack"):
+        aim_attack(coords)
+        return True
+    return False
+
+healing_choice = [None]
+
+def healing_movement_needed():
+    healing_choice[0] = healing_movement()
+    return healing_choice[0] is not None
+
+def is_resting():
+    if player_health < RETREAT_HEALTH:
+        persistent_data["resting_until"] = time.time() + 6.0
+    elif player_health > 0.9:
+        persistent_data["resting_until"] = 0.0
+    return time.time() < persistent_data["resting_until"]
+
+def healing_movement():
+    mate = wounded_teammate() if heals in ("attack", "super") else None
+    closest, distance = find_closest_teammate(teammate_data, player_pos, walls)
+    danger = enemy_coords is not None and enemy_distance < attack_range * 0.45
+    resting = is_resting()
+    healed = heal_teammate(mate) if mate is not None else False
+    if enemy_coords is not None and (danger or (resting and enemy_distance < attack_range * 1.3)):
+        move = move_away_from(enemy_coords)
+    elif mate is not None and get_distance(mate, player_pos) > (attack_range * 0.7 if heals == "attack" else TILE_SIZE * 2.5):
+        move = path_move(mate)
+    elif heals in ("attack", "super") and closest is not None and distance > max(attack_range * 0.7, TILE_SIZE * 3):
+        move = path_move(closest)
+    elif healed and enemy_coords is not None:
+        move = strafe_around(enemy_coords)
+    elif resting or healed:
+        move = random_safe_movement()
+    else:
+        return None
+    if enemy_coords is not None and not healed and (danger or not resting):
+        try_use_super(enemy_coords, enemy_distance)
+        try_attack(enemy_coords, enemy_distance)
+    return move
+
+
+# ═══════════════════════════════════════════════════════
+#  MAIN BEHAVIOR TREE 
+# ═══════════════════════════════════════════════════════
+
+enemy_coords = None
+enemy_distance = None
+
+# 1. Detectar ameaças e alvos
+if is_there_enemy(enemy_data):
+    enemy_coords, enemy_distance = pick_target()
+
+anti_gas_movement = avoid_poison_gas()
+
+# 2. Reação de Fuga do Gás
+if anti_gas_movement is not None:
+    movement = anti_gas_movement
+    
+    # Continua atirando mesmo fugindo do gás se houver inimigos
+    if enemy_coords is not None:
+        try_use_super(enemy_coords, enemy_distance)
+        try_attack(enemy_coords, enemy_distance)
+
+elif ball_holder == "me":
+    movement = strafe_around(enemy_coords) if drop_ball() else carry_ball()
+
+elif objective == "heal" and healing_movement_needed():
+    movement = healing_choice[0]
+
+# 3. Árvore de Combate Padrão
+else:
+    if enemy_coords is None:
+        movement = (ball_movement() if ball_pos is not None else search_ball()) or no_enemy_movement()
+    else:
+        try_use_super(enemy_coords, enemy_distance)
+        
+        # Ataca SEMPRE que estiver em alcance e com visão, independente do movimento
+        try_attack(enemy_coords, enemy_distance)
+
+        # ═══════════════════════════════════════════════
+        #  MOVIMENTAÇÃO POR ARQUÉTIPO (Sem travar ataque)
+        # ═══════════════════════════════════════════════
+        if archetype == "ASSASSIN":
+            if enemy_distance > attack_range * 0.40 * DISTANCE:
+                movement = move_toward(enemy_coords)
+            else:
+                movement = strafe_around(enemy_coords)
+
+        elif archetype == "TANK":
+            if enemy_distance > attack_range * 0.25 * DISTANCE:
+                movement = move_toward(enemy_coords)
+            else:
+                movement = strafe_around(enemy_coords)
+
+        elif archetype == "SNIPER":
+            min_safe = attack_range * 0.35 * DISTANCE
+            ideal_far = attack_range * min(0.95, 0.75 * REACH * DISTANCE)
+
+            if enemy_distance < min_safe:
+                movement = move_away_from(enemy_coords)
+            elif enemy_distance <= ideal_far:
+                movement = strafe_around(enemy_coords)
+            else:
+                movement = move_toward(enemy_coords)
+
+        elif archetype == "LOBS":
+            ideal_dist = attack_range * 0.55 * DISTANCE
+
+            if enemy_distance < attack_range * 0.45 * DISTANCE:
+                movement = move_away_from(enemy_coords)
+            elif enemy_distance > ideal_dist:
+                movement = move_toward(enemy_coords)
+            else:
+                movement = strafe_around(enemy_coords)
+
+        else: # RANGED
+            min_safe = max(safe_range * 0.50, attack_range * 0.30) * DISTANCE
+            ideal_far = attack_range * min(0.95, 0.60 * REACH * DISTANCE)
+
+            if enemy_distance < min_safe:
+                movement = move_away_from(enemy_coords)
+            elif enemy_distance <= ideal_far:
+                movement = strafe_around(enemy_coords)
+            else:
+                movement = move_toward(enemy_coords)
+
+        if ball_pos is not None and ball_holder != "teammate" and enemy_distance > safe_range * LEAVE_FOR_BALL and (not FIGHTING or enemy_distance > attack_range):
+            movement = ball_movement() or movement
+
+        # Tratamento contra paredes quando em combate
+        elif is_blocked(movement):
+            if enemy_distance < safe_range:
+                preferred = move_away_from(enemy_coords)
+            else:
+                preferred = move_toward(enemy_coords)
+            movement = first_unblocked([preferred, strafe_around(enemy_coords)], movement)
+
+
+# ═══════════════════════════════════════════════════════
+#  FINAL SAFETY
+# ═══════════════════════════════════════════════════════
+
+if movement is None:
+    movement = (0, 0)
+
+if ball_holder != "me" and anti_gas_movement is None and enemy_coords is not None:
+    if player_health < RETREAT_HEALTH and enemy_distance < attack_range * 1.1:
+        movement = path_move((player_pos[0] * 2 - enemy_coords[0], player_pos[1] * 2 - enemy_coords[1]))
+
+if ball_holder != "me":
+    movement = get_dodge_movement(movement) or movement
+
+if movement not in path_moves and is_path_blocked(player_data, movement, walls):
+    movement = random_safe_movement()

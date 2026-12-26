@@ -1,0 +1,4 @@
+* text=auto
+*.bat text eol=crlf
+*.onnx binary
+static/js/it.js linguist-generated=true

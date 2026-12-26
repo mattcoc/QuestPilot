@@ -1,0 +1,30 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+/build
+/dist
+*.egg-info/
+
+# Downloaded by setup.py
+models/gamemodeElements.onnx
+
+# Written while the bot runs
+latest_brawler_data.json
+latest_quests.json
+coach.json
+online_stats.json
+*.tmp
+questpilot.log
+cfg/usage_stats.json
+cfg/seen_announcements.json
+cfg/instances_config.json
+/debug_frames
+/match_logs
+/recordings
+/clips
+
+# Editors
+.idea/
+.vscode/

@@ -1,0 +1,176 @@
+import { get, post, put } from "./api.js";
+import { language, list, number, plural, t } from "./i18n.js";
+import { $, attempt, bar, esc, portrait, setHTML, signed, title } from "./ui.js";
+import { poll } from "./main.js";
+
+const GROUPS = {
+    mode: ["Other game mode", "The bot plays the mode selected in the lobby and does not change it."],
+    social: ["Ranked, in a team or with friends", "The bot plays alone and does not enter Ranked."],
+    pass: ["Needs the Brawl Pass", "These count only once the pass is bought."],
+    unreadable: ["Not understood", "The text on the screen could not be read well enough to be sure."],
+    done: ["Completed", ""],
+};
+const opened = new Set();
+let root, shotTimer, shotUrl;
+
+export function questTitle(quest) {
+    const n = number(quest.goal);
+    const verbs = { win: "Win {n} battles", play: "Play {n} battles", damage: "Deal {n} damage", defeat: "Defeat {n} enemies", trophies: "Gain {n} trophies", heal: "Heal {n} health", again: "Use Play Again {n} times" };
+    if (!verbs[quest.kind]) return esc(quest.title);
+    let text = t(verbs[quest.kind], { n });
+    if (quest.brawlers.length) text += ` ${t("with {names}", { names: list(quest.brawlers.map(title)) })}`;
+    if (quest.modes.length) text += ` ${t("in {modes}", { modes: list(quest.modes) })}`;
+    if (quest.place) text += ` ${t({ ranked: "in Ranked", team: "in a team", friends: "with friends", club: "with the club" }[quest.place] || quest.place)}`;
+    return text;
+}
+
+function duration(from) {
+    const s = Math.max(0, Math.floor(Date.now() / 1000 - from));
+    return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, "0")).join(":");
+}
+
+function questRow(quest, playing, compact) {
+    const count = `${number(quest.current)} / ${number(quest.goal)}`;
+    const crew = quest.brawlers.length
+        ? quest.brawlers.map((name) => portrait(name, name === playing ? "current" : "")).join("")
+        : `<span class="any">${t("Any brawler")}</span>`;
+    return `<li class="quest">
+        ${compact ? "" : `<div class="crew">${crew}</div>`}
+        <div><p class="quest-title">${questTitle(quest)}</p></div>
+        <div class="progress">${bar(quest.current, quest.goal, questTitle(quest))}<span class="num">${count}</span></div>
+        <span class="quest-xp">${quest.xp ? `${number(quest.xp)} XP` : ""}</span></li>`;
+}
+
+const FOCUS = { win: "Playing to win", damage: "Playing for damage", defeat: "Playing to defeat enemies", heal: "Playing to heal" };
+
+function now(store) {
+    const { runtime, quests: data, queue, history, settings } = store;
+    const on = runtime.is_running;
+    const readNow = on && data && data.updated_at >= runtime.session_started_at;
+    const name = readNow ? data.playing : queue[0]?.brawler;
+    const todo = (data?.quests || []).filter((q) => q.status === "todo");
+    const mine = todo.filter((q) => !q.brawlers.length || q.brawlers.includes(name));
+    const doQuests = settings.bot.do_quests;
+    let heading, text;
+    if (!queue.length) {
+        heading = t("No brawler chosen");
+        text = t("Choose at least one: the bot plays it when a quest does not ask for a specific brawler.");
+    } else if (!on) {
+        heading = t("Ready");
+        text = doQuests
+            ? t("Open Brawl Stars in the lobby, in English, with the mode you want to play. The bot reads the quests and picks the brawler for each.")
+            : t("Quest mode is off: the bot will only play the brawlers in your list.");
+    } else {
+        heading = title(name);
+        text = !doQuests ? t("Quest mode is off: playing your list.")
+            : !readNow ? t("The quests are read at the next lobby.")
+            : mine.length ? plural(mine.length, "Working on {n} quest", "Working on {n} quests") + (data.mode ? ` · ${data.mode}` : "") + (FOCUS[data.focus] ? ` · ${t(FOCUS[data.focus])}` : "")
+            : t("No quest left to do: playing your list.");
+    }
+    const buttons = !queue.length ? `<a class="btn primary" href="#brawlers">${t("Choose brawlers")}</a>`
+        : !on || runtime.state === "paused"
+            ? `<button class="btn primary" data-run="start">${t(on ? "Resume" : "Start")}</button>`
+            : `<button class="btn primary" data-run="pause" ${runtime.state !== "running" ? "disabled" : ""}>${t("Pause")}</button>`;
+    const session = history.session_summary;
+    return `<div class="now">${queue.length && name ? portrait(name, "big") : ""}<div><h1>${heading}</h1><p class="muted">${text}</p></div></div>
+        ${runtime.state === "error" ? `<p class="error">${esc(t(runtime.last_error))}</p>` : ""}
+        <div class="actions">${buttons}
+            ${on ? `<button class="btn" data-run="stop" ${runtime.state === "stopping" ? "disabled" : ""}>${t("Stop")}</button>` : ""}
+            ${!doQuests ? `<button class="btn" data-run="quests">${t("Turn on quest mode")}</button>` : ""}
+            ${runtime.state === "pausing" ? `<span class="muted">${t("The match in progress is finished first.")}</span>` : ""}
+        </div>
+        ${on ? `<div class="session"><span>${plural(session.total_matches, "{n} match", "{n} matches")}</span>
+            <span>${plural(session.wins, "{n} win", "{n} wins")}</span>
+            <span>${t("{n} trophies", { n: signed(session.trophy_delta) })}</span><span id="clock">${t("on for {time}", { time: `<span></span>` })}</span></div>` : ""}`;
+}
+
+function pass(data) {
+    if (!data?.pass) return "";
+    const { level, xp, goal } = data.pass;
+    const gained = level - (data.pass_at_start?.level ?? level);
+    return `<div class="pass"><strong>${t("Brawl Pass, level {level}", { level })}${gained > 0 ? ` (${t("+{n} this session", { n: gained })})` : ""}</strong>
+        <span class="num">${number(xp)} / ${number(goal)} XP</span>${bar(xp, goal, t("Brawl Pass, level {level}", { level }))}</div>`;
+}
+
+function questList(store) {
+    const data = store.quests;
+    if (!data?.quests?.length) {
+        return `<div class="empty"><h2>${t("No quests read yet")}</h2><p>${t(store.settings.bot.do_quests
+            ? "They appear here after Start, as soon as the bot reaches the lobby and opens the Quests screen."
+            : "Turn on quest mode, then press Start.")}</p></div>`;
+    }
+    const playing = store.runtime.is_running && data.updated_at >= store.runtime.session_started_at ? data.playing : null;
+    const todo = data.quests.filter((q) => q.status === "todo").sort((a, b) => b.current / b.goal - a.current / a.goal);
+    const mine = playing ? todo.filter((q) => !q.brawlers.length || q.brawlers.includes(playing)) : [];
+    const later = todo.filter((q) => !mine.includes(q));
+    const rows = (quests, heading) => (quests.length ? `${mine.length ? `<h3 class="group">${heading}</h3>` : ""}<ul>${quests.map((q) => questRow(q, playing)).join("")}</ul>` : "");
+    const xp = todo.reduce((sum, q) => sum + (q.xp || 0), 0);
+    const time = new Date(data.updated_at * 1000);
+    const sameDay = time.toDateString() === new Date().toDateString();
+    const read = time.toLocaleString(language, sameDay ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" });
+    const skipped = Object.entries(GROUPS).map(([key, [label, why]]) => {
+        const rows = data.quests.filter((q) => q.status === key);
+        return rows.length ? `<details class="skipped" data-group="${key}" ${opened.has(key) ? "open" : ""}><summary><strong>${t(label)}</strong><span class="num">${rows.length}</span><span class="muted">${t(why)}</span></summary>
+            <ul>${rows.map((q) => questRow(q, null, true)).join("")}</ul></details>` : "";
+    }).join("");
+    return `<div class="section-head"><h2>${todo.length ? plural(todo.length, "{n} quest to do", "{n} quests to do") : t("Every quest the bot can do is done")}${xp ? ` · ${number(xp)} XP` : ""}</h2>
+        <p class="muted">${t("Read at {time}. While running, the progress is updated after every match.", { time: read })}</p></div>
+        ${todo.length ? rows(mine, t("Now, with {name}", { name: title(playing || "") })) + rows(later, t("Later, with other brawlers")) : `<p class="lead">${t("New quests are looked for every hour while the bot plays your list.")}</p>`}
+        ${skipped ? `<section class="section"><div class="section-head"><h2>${t("The bot skips these")}</h2></div>${skipped}</section>` : ""}`;
+}
+
+async function shot(store) {
+    clearTimeout(shotTimer);
+    const box = $("#shot", root);
+    if (!box?.isConnected) return;
+    if (store.runtime.is_running && !document.hidden) {
+        const blob = await get("/api/screenshot").catch(() => null);
+        if (blob && box.isConnected) {
+            const url = URL.createObjectURL(blob);
+            box.innerHTML = `<img src="${url}" alt="${t("The game right now")}">`;
+            URL.revokeObjectURL(shotUrl);
+            shotUrl = url;
+        }
+    }
+    shotTimer = setTimeout(() => shot(store), 3000);
+}
+
+async function run(action, store) {
+    if (action === "quests") store.settings.bot = await put("/api/settings/bot", { do_quests: true });
+    else await post(`/api/runtime/${action}`);
+    await poll();
+}
+
+export function show(element, store) {
+    root = element;
+    root.innerHTML = `<div class="flight"><section id="now" class="panel"></section><div class="side"><div id="shot" class="shot"></div><div id="pass"></div></div></div><section id="list" class="section"></section>`;
+    root.addEventListener("click", async (event) => {
+        const button = event.target.closest("[data-run]");
+        if (!button) return;
+        button.disabled = true;
+        await attempt(() => run(button.dataset.run, store));
+        button.disabled = false;
+        update(store);
+    });
+    root.addEventListener("toggle", (event) => {
+        const key = event.target.dataset?.group;
+        if (key) opened[event.target.open ? "add" : "delete"](key);
+    }, true);
+    update(store);
+    shot(store);
+}
+
+export function update(store) {
+    setHTML($("#now", root), now(store));
+    setHTML($("#pass", root), pass(store.quests));
+    setHTML($("#list", root), questList(store));
+    const clock = $("#clock span", root);
+    if (clock && store.runtime.session_started_at) clock.textContent = duration(store.runtime.session_started_at);
+    const box = $("#shot", root);
+    if (!store.runtime.is_running || !box.firstChild) setHTML(box, `<p>${t(store.runtime.is_running ? "Waiting for the first image of the game." : "The game screen appears here while the bot is running.")}</p>`);
+    else box.lastHTML = null;
+}
+
+export function leave() {
+    clearTimeout(shotTimer);
+}
