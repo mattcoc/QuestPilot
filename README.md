@@ -13,13 +13,26 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 
 **Quests**
 - Reads titles, progress and XP with text recognition, and changes brawler in the lobby.
+- Changes game mode in the lobby, going where the open quests are worth the most XP. In Showdown it plays Trio, or Solo when an event closes Trio, and goes back to your mode at the end.
 - Chooses among the brawlers a quest accepts by their role, public win rates and your own results.
-- Updates the progress from the results screen after every match, and opens the quest list only when it needs a check.
+- Updates the progress from the results screen after every match, going through all its pages, and opens the quest list only when it needs a check.
+- When no quest is left, goes on with your list for trophies and looks for new quests every hour, or stops: you choose on the main page.
+
+**Trophies only**
+- Choose **Trophies** instead of **Quests** on the main page, even during a match: the bot leaves the quests alone and plays your list, each brawler until its goal: trophies, wins or wins in a row.
+- Gives a brawler its own play style, if you choose one, and takes changes to the list while it plays.
+- Reads the trophies of the selected brawler in the lobby. With your own key for the official Brawl Stars API it can also fill the list with every brawler below a goal.
+- Selects the brawler again when the lobby shows trophies that are not its own and, if it may change game mode, goes back to a mode it knows when the event changes.
 
 **Playing for the goal**
 - To win, it goes for the ball, escorts it and targets weak enemies. For damage and defeats it keeps fighting. To heal, it stays with the team.
 - Aims ahead of moving enemies, using the speed of each brawler's shots.
 - Dodges by looking at every shot coming in and moving where none of them hits.
+- With the ball, shoots at the side of the goal the enemies cover least, or passes to a free teammate further ahead.
+- Aims the Super to suit the brawler: turrets in front, healing on the teammate, Piper jumps away from the enemy.
+- Walks around ground that hurts and uses healing pads when badly hurt.
+- In Showdown, breaks boxes and collects power cubes, looks for its teammates and does not follow one that stands still. It can also stay hidden in the bushes.
+- Backs off when it is out of ammo, unless the brawler fights up close.
 
 **Coach**
 - Reads your takedowns, deaths, damage and healing after each match and suggests which brawlers to use more or less. You decide whether to apply it.
@@ -27,18 +40,18 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 - Never edits code. Turning it off restores the original play style.
 
 **Remote control**
-- Telegram and Discord messages when a quest is completed, and commands to follow the bot from your phone.
+- Telegram and Discord messages when a quest is completed, a goal is reached or a brawler gains another 100 trophies, and commands to follow the bot and change your list from your phone.
 - A web interface with quests, Brawl Pass progress, live game screen, history, log and settings, in English and Italian.
 
 ## What it does not do
 
-It skips quests for a game mode other than the one selected in the lobby, for Ranked, for teams or friends, and those that need the Brawl Pass. The interface lists them with the reason.
+It skips quests for Duels, for Ranked, for teams or friends, and those that need the Brawl Pass. The interface lists them with the reason.
 
 ## Requirements
 
 - Windows
 - [Python 3.11](https://www.python.org/downloads/release/python-3119/)
-- An Android emulator with ADB enabled. It has been tested on MuMuPlayer at 1600x900.
+- An Android emulator with ADB enabled. It has been tested on MuMuPlayer at 1600x900, where an experimental setting reads the picture about 30 ms earlier.
 - Brawl Stars **in English**
 - A GPU is recommended: CUDA on NVIDIA, DirectML on AMD and Intel. It falls back to the CPU.
 
@@ -56,7 +69,7 @@ The setup also downloads the ball detection model from [its author's repository]
 
 ## Usage
 
-1. Open Brawl Stars and stay in the lobby, with the game mode you want to play.
+1. Open Brawl Stars and stay in the lobby. The bot changes game mode for the quests; for trophies it plays the mode you selected.
 2. Start QuestPilot:
 
    ```sh
@@ -65,7 +78,7 @@ The setup also downloads the ball detection model from [its author's repository]
 
 3. In **Settings > Emulator**, find your emulator port.
 4. In **Brawlers**, add at least one brawler. It is used when no quest asks for a specific one.
-5. Press **Start** on the Quests page.
+5. Choose **Quests** or **Trophies** on the main page and press **Start**.
 
 | Flag | Effect |
 | --- | --- |
@@ -75,7 +88,7 @@ The setup also downloads the ball detection model from [its author's repository]
 
 ## Telegram and Discord
 
-Both are optional. Add your own bot token in **Settings > Notifications**.
+Both are optional. Add your own bot token in **Settings > Notifications**. The first time, QuestPilot gives your bot its name and picture; if you change them later, they stay yours.
 
 | Command | Telegram | Discord | What it does |
 | --- | :---: | :---: | --- |
@@ -84,13 +97,15 @@ Both are optional. Add your own bot token in **Settings > Notifications**.
 | `/coach` | ✓ | ✓ | Coach suggestions, with buttons to apply or undo them |
 | `/screenshot` | ✓ | ✓ | The game right now |
 | `/brawlers` | ✓ | ✓ | Your brawler list and its goals |
-| `/start`, `/pause`, `/stop` | | ✓ | Control the bot |
+| `/add`, `/remove`, `/sort`, `/pushall` | ✓ | ✓ | Change the list, like `/add shelly 750` or `/add shelly 5 streak`. While the bot plays, it counts from the next lobby |
+| `/history` | ✓ | ✓ | The last matches |
+| `/start`, `/pause`, `/stop` | ✓ | ✓ | Control the bot |
 | `/restart_brawl_stars` | | ✓ | Close and reopen the game |
 
 Telegram answers only the chat you configured. On Discord, set your user ID too: without it, anyone who can see the bot can use its commands.
 
 > [!CAUTION]
-> Tokens are saved in `cfg/webhook_config.toml`. Never commit or share that file once you have filled it in.
+> Tokens and the API key are saved in `cfg/webhook_config.toml`. Never commit or share that file once you have filled it in.
 
 ## Privacy
 
@@ -98,19 +113,28 @@ Matches, statistics and settings stay on your computer. QuestPilot connects to:
 
 - **PylaAI**: version check, announcements, brawler data and an anonymous daily user count, which you can turn off in the settings.
 - **BrawlPick** and **BrawlAPI**: public win rates, attack ratings and shot speeds, read once a week. This can be turned off too.
+- **Brawl Stars API**: only if you add your player tag and API key, and only when you press the buttons on the Brawlers page or send `/pushall`.
 - **Telegram** and **Discord**: only if you configure them.
 
 ## Project structure
 
-| Path | Contents |
-| --- | --- |
-| `main.py`, `play.py` | Main loop, movement and attacks |
-| `quests.py`, `objectives.py` | Reading the quests and choosing the brawler |
-| `senses.py` | Ball, projectiles, enemy movement and health bars |
-| `coach.py`, `online_stats.py` | Coach and public statistics |
-| `playstyles/` | Play styles, editable without touching the bot |
-| `webui/`, `static/`, `templates/` | Web interface |
-| `telegram_bot.py`, `discord_bot.py`, `messages.py` | Remote control and notifications |
+```text
+main.py            starts everything and runs the main loop
+setup.py           installs the requirements
+cfg/               settings
+images/            pictures the bot looks for on the screen, and brawler portraits
+models/            detection models
+playstyles/        play styles, editable without touching the bot
+docs/              reference of the functions a play style can use
+tools/             scripts for developers
+questpilot/
+  match/           playing: movement, attacks, senses, screens of the game, trophies
+  goals/           what to play for: quests, brawler choice, game modes, coach, list
+  vision/          running the detection models
+  device/          emulator: screen, touch, scrcpy, speed test
+  chat/            Telegram and Discord bots, commands and messages
+  webui/           web interface and its window
+```
 
 Built with OpenCV, ONNX Runtime, RapidOCR, scrcpy, Flask and pywebview.
 

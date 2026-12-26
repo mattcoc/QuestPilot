@@ -27,7 +27,7 @@ def bootstrap():
 if any(cmd in sys.argv for cmd in ["install", "develop"]):
     bootstrap()
 
-from setuptools import setup, find_packages
+from setuptools import setup
 
 def get_requirement_name(req):
     req = req.strip()
@@ -132,8 +132,8 @@ install_requires = [
 
 setup(
     name="QuestPilot",
-    version="1.0.0",
-    packages=find_packages(exclude=["api", "cfg", "images", "models"]),
+    version="1.1.0",
+    packages=[],
     install_requires=install_requires,
 )
 

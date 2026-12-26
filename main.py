@@ -1,4 +1,4 @@
-from process_tuning import tune_process
+from questpilot.device.process_tuning import tune_process
 
 # Before anything imports numpy (its BLAS reserves memory per thread at import), and before the bot's threads start.
 tune_process()
@@ -20,7 +20,7 @@ inspect.getfile = _patched_getfile
 
 
 if __name__ == "__main__" and len(sys.argv) >= 9 and sys.argv[1] == "--debug-viewer-worker":
-    from debug_view import DEFAULT_DEBUG_VIEW_FPS, run_viewer_worker
+    from questpilot.device.debug_view import DEFAULT_DEBUG_VIEW_FPS, run_viewer_worker
 
     run_viewer_worker(
         shared_memory_name=sys.argv[2],
@@ -129,7 +129,7 @@ CONSOLE_HIDDEN = False
 CONSOLE_LOG_FILE = None
 
 if CLI_ARGS.no_console:
-    from desktop import console_log_path, hide_console
+    from questpilot.webui.desktop import console_log_path, hide_console
 
     CONSOLE_LOG_FILE = console_log_path()
     CONSOLE_HIDDEN = hide_console(CONSOLE_LOG_FILE)
@@ -145,15 +145,15 @@ from adbutils import AdbError
 import socket
 import threading
 import time
-from lobby_automation import LobbyAutomation
-from play import Play
-from stage_manager import StageManager
-from state_finder import get_state
-from time_management import TimeManagement
-from utils import load_toml_as_dict, current_wall_model_is_latest, api_base_url, load_pyla_script, save_brawler_data, \
-    clean_queue, get_discord_link
-from utils import get_brawler_list, update_missing_brawlers_info, check_version, notify_user, update_wall_model_classes, get_latest_wall_model_file, cprint
-from window_controller import WindowController
+from questpilot.match.lobby_automation import LobbyAutomation
+from questpilot.match.play import Play
+from questpilot.match.stage_manager import StageManager
+from questpilot.match.state_finder import get_state
+from questpilot.match.time_management import TimeManagement
+from questpilot.utils import load_toml_as_dict, current_wall_model_is_latest, api_base_url, load_pyla_script, save_brawler_data, \
+    clean_queue, get_discord_link, normalize_brawler_filename
+from questpilot.utils import get_brawler_list, update_missing_brawlers_info, check_version, notify_user, update_wall_model_classes, get_latest_wall_model_file, cprint
+from questpilot.device.window_controller import WindowController
 
 
 def apply_play_order(queue_data):
@@ -185,6 +185,7 @@ class ForegroundAppCheck(threading.Thread):
         super().__init__(daemon=True, name="pyla-app-check")
         self.window_controller = window_controller
         self.result = (None, True, None)
+        self.started_at = time.time()
         self.start()
 
     def run(self):
@@ -214,6 +215,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                 raise ValueError("No valid brawler data found. Please add a brawler configuration in the UI before starting the bot.")
             save_brawler_data(data)
             print("Starting with queue data:", data)
+            self.playstyle = current_playstyle
             self.playstyle_info, pyla_code = load_pyla_script(current_playstyle)
             self.Play = Play(*self.load_models(), self.window_controller, pyla_code)
             self.Time_management = TimeManagement()
@@ -222,7 +224,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             self.Stage_manager = StageManager(data, self.lobby_automator, self.window_controller, self.playstyle_info, self.get_latest_state, runtime_control=runtime_control)
             self.Stage_manager.coach.tunable = "tuning" in pyla_code
             self.states_requiring_data = ["lobby"]
-            from frozen_screen import (FROZEN_SCREEN_RESTART_SECONDS, NO_DETECTIONS_RESTART_SECONDS,
+            from questpilot.match.frozen_screen import (FROZEN_SCREEN_RESTART_SECONDS, NO_DETECTIONS_RESTART_SECONDS,
                                        FrozenScreenWatch, load_threshold)
             thresholds = load_toml_as_dict("cfg/time_tresholds.toml")
             # Only the player counts: a match can go minutes without an enemy in view.
@@ -256,6 +258,26 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             self.time_since_checked_if_brawl_stars_crashed = time.time()
             self.check_if_brawl_stars_crashed_timer = load_toml_as_dict("cfg/time_tresholds.toml")["check_if_brawl_stars_crashed"]
             self.ping_when_stuck = load_toml_as_dict("cfg/webhook_config.toml")["ping_when_stuck"]
+
+        def follow_playstyle(self):
+            """Use the play style of the brawler in play, or the common one. Changed between matches only."""
+            items = self.Stage_manager.brawlers_pick_data
+            playing = normalize_brawler_filename(items[0]["brawler"])
+            wanted = (next((item["playstyle"] for item in items if item.get("playstyle")
+                            and normalize_brawler_filename(item["brawler"]) == playing), None)
+                      or load_toml_as_dict("cfg/bot_config.toml").get("current_playstyle", "default_up.pyla"))
+            if wanted == self.playstyle:
+                return
+            self.playstyle = wanted
+            info, pyla_code = load_pyla_script(wanted)
+            if not pyla_code.strip():
+                print(f"The play style {wanted} cannot be read, keeping the previous one.")
+                return
+            self.playstyle_info = self.Stage_manager.playstyle_info = info
+            self.Play.use_script(pyla_code)
+            self.Stage_manager.coach.style = info.get("name", "")
+            self.Stage_manager.coach.tunable = "tuning" in pyla_code
+            print(f"Play style: {info.get('name') or wanted}.")
 
         def update_trophy_observer(self):
             current_brawler_data = self.Stage_manager.brawlers_pick_data[0]
@@ -346,6 +368,8 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             print(f"State: {state}")
             frame_data = None
             self.Stage_manager.do_state(state, frame_data)
+            if state != "match":
+                self.follow_playstyle()
             if state != "match":
                 self.Play.time_since_last_proceeding = time.time()
 
@@ -447,7 +471,8 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             check = self._app_check
             if check is not None and not check.is_alive():
                 self._app_check = None
-                self.handle_foreground_app(*check.result)
+                if check.started_at > self.window_controller.restarted_at:
+                    self.handle_foreground_app(*check.result)
             c_time = time.time()
             if self._app_check is None and c_time - self.time_since_checked_if_brawl_stars_crashed > self.check_if_brawl_stars_crashed_timer:
                 self.time_since_checked_if_brawl_stars_crashed = c_time
@@ -488,26 +513,13 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
 
                 if not self.picked_first_brawler and self.get_latest_state() == "lobby":
                     if self.Stage_manager.brawlers_pick_data[0]['automatically_pick']:
-                        next_brawler_name = self.Stage_manager.brawlers_pick_data[0]['brawler']
                         print("Picking brawler automatically")
                         if self.runtime_control:
                             self.runtime_control.mark_running()
-                        select_brawler = self.lobby_automator.select_brawler(next_brawler_name, self.get_latest_state, runtime_control=self.runtime_control)
-
-                        while select_brawler in ["failed", "error"]:
-                            print("Automatic brawler selection failed.")
-                            if self.ping_when_stuck:
-                                screenshot = self.window_controller.screenshot()
-                                notify_user("bot_failed_brawler_selection", screenshot, self.Stage_manager)
-                            failed_brawler = self.Stage_manager.brawlers_pick_data.pop(0)
-                            self.Stage_manager.brawlers_pick_data.append(failed_brawler)
-                            next_brawler_name = self.Stage_manager.brawlers_pick_data[0]['brawler']
-                            select_brawler = self.lobby_automator.select_brawler(next_brawler_name, self.get_latest_state, runtime_control=self.runtime_control)
-
-                        if select_brawler == "aborted" or select_brawler == "stuck":
+                        if not self.Stage_manager._pick_from_list():
                             continue
                         self.picked_first_brawler = True
-                        self.update_trophy_observer()
+                        self.follow_playstyle()
                     else:
                         self.picked_first_brawler = True
                 t_now = time.time()
@@ -531,6 +543,8 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                     elapsed = t_now - s_time
                     if elapsed > 0:
                         print(f"{c / elapsed:.2f} FPS")
+                        if self.runtime_control:
+                            self.runtime_control.fps = c / elapsed
                     s_time = t_now
                     c = 0
                 self.check_and_handle_brawl_stars_crash()
@@ -574,7 +588,7 @@ all_brawlers = get_brawler_list()
 if api_base_url != "localhost":
     update_missing_brawlers_info(all_brawlers)
     check_version()
-    import usage_stats
+    from questpilot import usage_stats
     usage_stats.start()  # anonymous daily user count, see usage_stats.py
     if not os.path.isfile('./models/tileDetector.json'):
         update_wall_model_classes()
@@ -616,7 +630,7 @@ def stop_on_window_close(app):
 def run_interface(app, local_url, interface_mode):
     """Present the loopback web UI using the selected startup interface."""
     if interface_mode == "desktop":
-        from desktop import import_webview, run_webview
+        from questpilot.webui.desktop import import_webview, run_webview
 
         webview_module, webview_error = import_webview()
         if webview_module is not None:
@@ -638,7 +652,7 @@ def run_interface(app, local_url, interface_mode):
     app.run(host="127.0.0.1", port=int(local_url.rsplit(":", 1)[1]), debug=False, use_reloader=False)
 
 if __name__ == "__main__" and CLI_ARGS.benchmark:
-    from benchmark import format_report, run_benchmark
+    from questpilot.device.benchmark import format_report, run_benchmark
 
     print(format_report(run_benchmark(frame_age=CLI_ARGS.frame_age, input_latency=CLI_ARGS.input_latency,
                                       ping=CLI_ARGS.ping)))
@@ -647,7 +661,7 @@ if __name__ == "__main__" and CLI_ARGS.benchmark:
 if __name__ == "__main__":
     print("Starting QuestPilot, based on PylaAI")
     print("PylaAI Discord:", get_discord_link())
-    from webui import create_app
+    from questpilot.webui import create_app
 
     port = find_open_port()
     app = create_app(pyla_main, start_discord_bot=True)

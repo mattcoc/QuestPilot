@@ -19,8 +19,14 @@ persistent_data.setdefault("resting_until", 0.0)
 
 ROAM_SECONDS = 0.6
 SHOWDOWN_MEMORY_SECONDS = 60.0
+HIDE_SECONDS = 20.0 if camp_bushes else 6.0
+LOOT_TILES = 9.0
+CRATE_SECONDS = 12.0
+EMPTY = player_ammo < 0.1
 FIGHTING = objective in ("damage", "defeat")
-RETREAT_HEALTH = {"damage": 0.45, "heal": 0.5}.get(objective, 0.35) * tuning.get("retreat", 1.0)
+CAMPING = showdown is not None and camp_bushes and not FIGHTING
+SURVIVING = showdown is not None and objective == "win"
+RETREAT_HEALTH = {"damage": 0.45, "heal": 0.5}.get(objective, 0.6 if SURVIVING else 0.35) * tuning.get("retreat", 1.0)
 DISTANCE = tuning.get("distance", 1.0)
 REACH = 1.2 if objective == "damage" else 1.0
 LEAVE_FOR_BALL = 0.6 * tuning.get("ball", 1.0)
@@ -177,17 +183,23 @@ def try_use_super(enemy_coords, enemy_distance):
     else:
         reach = super_range
 
+    if super_escapes:
+        enemy_hittable = True
+        reach = attack_range * 0.45
+
     if enemy_hittable and enemy_distance <= reach:
         if is_hypercharge_ready:
             use_hypercharge()
-        use_super()
+        aim_super(enemy_coords)
 
 def is_picking_up_ball():
     position, holder = get_ball()
     return position is not None and holder is None and get_distance(position, player_pos) < TILE_SIZE * 1.8
 
 def try_attack(enemy_coords, enemy_distance):
-    if enemy_distance > attack_range or is_picking_up_ball():
+    if enemy_distance > attack_range or is_picking_up_ball() or EMPTY:
+        return False
+    if CAMPING and persistent_data.get("hidden_since") and enemy_distance > attack_range * 0.7:
         return False
 
     if persistent_data.get("aim_at") == enemy_coords and not must_hold:
@@ -262,14 +274,89 @@ def avoid_poison_gas():
 #  NO ENEMY / EXPLORATION
 # ═══════════════════════════════════════════════════════
 
+def teammates_to_follow():
+    return [] if showdown == "SOLO" else active_teammates()
+
+def loot():
+    if not showdown or (enemy_coords is not None and enemy_distance < attack_range * 1.1):
+        return None
+    cubes = [get_entity_pos(cube) for cube in get_items("power_cube")]
+    cubes = [cube for cube in cubes if get_distance(cube, player_pos) < TILE_SIZE * LOOT_TILES]
+    if cubes:
+        return path_move(min(cubes, key=lambda cube: get_distance(cube, player_pos)))
+    crates = [crate for crate in get_items("box") if get_distance(get_entity_pos(crate), player_pos) < TILE_SIZE * LOOT_TILES]
+    if not crates or attack_range <= 0 or time.time() < persistent_data.get("skip_crates_until", 0.0):
+        return None
+    crate = min(crates, key=lambda item: get_distance(get_entity_pos(item), player_pos))
+    spot = get_entity_pos(crate)
+    if get_distance(spot, player_pos) > max(attack_range * 0.75, TILE_SIZE * 1.6) or not is_box_hittable(crate):
+        persistent_data["crate_since"] = time.time()
+        return path_move(spot)
+    if time.time() - persistent_data.setdefault("crate_since", time.time()) > CRATE_SECONDS:
+        persistent_data["skip_crates_until"] = time.time() + 15.0
+        persistent_data.pop("crate_since")
+        return None
+    if player_ammo > 0.4:
+        do_attack() if must_hold else aim_attack(spot)
+    return (0, 0)
+
+def hide():
+    if not SURVIVING and not CAMPING:
+        return None
+    if time.time() < persistent_data.get("leave_bush_until", 0.0):
+        return None
+    inside = [b for b in bushes if b[0] <= player_pos[0] <= b[2] and b[1] <= player_pos[1] <= b[3]]
+    if inside:
+        since = persistent_data.setdefault("hidden_since", time.time())
+        if time.time() - since > HIDE_SECONDS:
+            persistent_data.pop("hidden_since")
+            persistent_data["leave_bush_until"] = time.time() + (0.0 if CAMPING else ROAM_SECONDS)
+            return next_bush(inside) if CAMPING else None
+        return (0, 0)
+    persistent_data.pop("hidden_since", None)
+    heading = persistent_data.get("next_bush")
+    if heading and time.time() < heading[1]:
+        return heading[0]
+    near = [get_entity_pos(b) for b in bushes if get_distance(get_entity_pos(b), player_pos) < TILE_SIZE * 7]
+    return path_move(min(near, key=lambda spot: get_distance(spot, player_pos))) if near else None
+
+def next_bush(inside):
+    middle = (screen_width / 2, screen_height / 2)
+    left = [get_entity_pos(b) for b in inside]
+    others = [get_entity_pos(b) for b in bushes]
+    others = [spot for spot in others if min(get_distance(spot, old) for old in left) > TILE_SIZE * 3]
+    if not others:
+        return None
+    move = path_move(min(others, key=lambda spot: get_distance(spot, middle) + 0.5 * get_distance(spot, player_pos)))
+    persistent_data["next_bush"] = (move, time.time() + 1.0)
+    return move
+
+def showdown_movement():
+    center = (960 * width_ratio, 540 * height_ratio)
+    if get_distance(center, player_pos) > TILE_SIZE * 2:
+        return path_move(center)
+    return random_safe_movement()
+
 def no_enemy_movement():
     closest_teammate_coords, teammate_distance = find_closest_teammate(
-        teammate_data, player_pos, walls
+        teammates_to_follow(), player_pos, walls
     )
+
+    found = loot()
+    if found is not None:
+        return found
 
     if closest_teammate_coords is not None:
         if teammate_distance is None or teammate_distance > TILE_SIZE * 3:
             return move_toward(closest_teammate_coords)
+
+    if showdown in ("DUO", "TRIO") and closest_teammate_coords is None:
+        away = [get_entity_pos(arrow) for arrow in get_items("teammate_indicator")]
+        if away:
+            return path_move(min(away, key=lambda arrow: get_distance(arrow, player_pos)))
+
+    if showdown:
+        return hide() or showdown_movement()
 
     roam = current_roam()
     if roam:
@@ -335,27 +422,53 @@ def pick_target():
 # ═══════════════════════════════════════════════════════
 
 KICK_TILES = 9.0
+CLEAR_LANE = 1.1
 
 ball_pos, ball_holder = get_ball()
 if ball_pos is not None:
     persistent_data["ball_seen_at"] = time.time()
+if ball_holder != "me":
+    persistent_data["shot_since"] = None
 
 def search_ball():
     if time.time() - persistent_data.get("ball_seen_at", 0.0) > 25.0:
         return None
     return path_move((screen_width * 0.5, screen_height * (0.8 if goal is not None else 0.12)))
 
+def nearest_enemy():
+    return min([get_distance(get_entity_pos(enemy), player_pos) for enemy in enemy_brawler_data], default=99999)
+
+def pass_ball():
+    if nearest_enemy() > TILE_SIZE * 5:
+        return False
+    spot = find_pass()
+    return spot is not None and kick_ball(spot)
+
 def carry_ball():
     if goal is None:
+        pass_ball()
         return path_move((screen_width * 0.5, screen_height * 0.06))
     x, line, half_width = goal
     target_y = line - TILE_SIZE * 1.4
+    best = None
     for side in (0, 0.3, -0.3, 0.75, -0.75):
         spot = (x + side * half_width, target_y)
         if get_distance(spot, player_pos) < TILE_SIZE * KICK_TILES and is_shot_clear(spot, walls):
-            kick_ball(spot)
-            break
-    return path_move((x, target_y))
+            gap = min(kick_gap(spot), 2.0) - 0.1 * abs(side)
+            if best is None or gap > best[0]:
+                best = (gap, spot)
+    if best is None:
+        persistent_data["shot_since"] = None
+        pass_ball()
+        return path_move((x, target_y))
+    if persistent_data.get("shot_since") is None:
+        persistent_data["shot_since"] = time.time()
+    waited = time.time() - persistent_data["shot_since"]
+    if best[0] >= CLEAR_LANE or waited > 1.5 or get_distance(best[1], player_pos) < TILE_SIZE * 3:
+        kick_ball(best[1])
+    elif not pass_ball() and nearest_enemy() < TILE_SIZE * 2.5:
+        kick_ball(best[1])
+    return path_move((best[1][0], target_y))
 
 def is_outnumbered():
     near = [e for e in enemy_brawler_data if get_distance(get_entity_pos(e), ball_pos) < attack_range * 0.8]
@@ -395,7 +508,7 @@ def wounded_teammate():
 def heal_teammate(coords):
     distance = get_distance(coords, player_pos)
     if heals == "super" and is_super_ready and distance <= max(super_range, TILE_SIZE * 3):
-        use_super()
+        aim_super(coords, True)
     if heals == "attack" and distance <= attack_range and is_enemy_hittable(player_pos, coords, walls, "attack"):
         aim_attack(coords)
         return True
@@ -439,6 +552,23 @@ def healing_movement():
 
 
 # ═══════════════════════════════════════════════════════
+#  HEALING PADS
+# ═══════════════════════════════════════════════════════
+
+def pad_movement():
+    if player_health < 0.5:
+        persistent_data["mending"] = True
+    elif player_health > 0.9:
+        persistent_data["mending"] = False
+    pad = get_heal_pad() if persistent_data.get("mending") else None
+    if pad is None or (enemy_coords is not None and enemy_distance < attack_range * 1.1):
+        return None
+    if get_distance(pad, player_pos) < TILE_SIZE * 0.7:
+        return (0, 0)
+    return path_move(pad)
+
+
+# ═══════════════════════════════════════════════════════
 #  MAIN BEHAVIOR TREE 
 # ═══════════════════════════════════════════════════════
 
@@ -450,6 +580,11 @@ if is_there_enemy(enemy_data):
     enemy_coords, enemy_distance = pick_target()
 
 anti_gas_movement = avoid_poison_gas()
+hazard_escape = leave_hazard()
+if hazard_escape is not None:
+    anti_gas_movement = hazard_escape
+    path_moves.append(hazard_escape)
+mending_movement = None if ball_holder == "me" else pad_movement()
 
 # 2. Reação de Fuga do Gás
 if anti_gas_movement is not None:
@@ -459,6 +594,9 @@ if anti_gas_movement is not None:
     if enemy_coords is not None:
         try_use_super(enemy_coords, enemy_distance)
         try_attack(enemy_coords, enemy_distance)
+
+elif mending_movement is not None:
+    movement = mending_movement
 
 elif ball_holder == "me":
     movement = strafe_around(enemy_coords) if drop_ball() else carry_ball()
@@ -523,6 +661,12 @@ else:
             else:
                 movement = move_toward(enemy_coords)
 
+        if EMPTY and archetype not in ("TANK", "ASSASSIN") and enemy_distance < attack_range * 0.8:
+            movement = move_away_from(enemy_coords)
+
+        if (SURVIVING or CAMPING) and enemy_distance > attack_range * (0.7 if CAMPING else 1.0):
+            movement = no_enemy_movement()
+
         if ball_pos is not None and ball_holder != "teammate" and enemy_distance > safe_range * LEAVE_FOR_BALL and (not FIGHTING or enemy_distance > attack_range):
             movement = ball_movement() or movement
 
@@ -551,3 +695,6 @@ if ball_holder != "me":
 
 if movement not in path_moves and is_path_blocked(player_data, movement, walls):
     movement = random_safe_movement()
+
+if movement not in path_moves:
+    movement = avoid_hazard(movement) or movement
