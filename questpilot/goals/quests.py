@@ -132,14 +132,21 @@ def parse_summary(tokens, names, read_bar):
 
 
 def merge_pages(pages):
+    """Every quest once, though the pages overlap. Equal quests on the same page are different ones and stay."""
     quests = {}
-    for quest in (q for page in pages for q in page):
-        kind = compact(quest["title"])[:3]
-        key = kind, quest["current"], quest["goal"], quest["locked"], *quest["modes"], *quest["brawlers"]
-        if key in quests and quest["xp"] is None:
-            quest["xp"] = quests[key]["xp"]
-        quests[key] = quest
-    return list(quests.values())
+    for page in pages:
+        seen = {}
+        for quest in page:
+            key = (compact(quest["title"])[:3], quest["current"], quest["goal"], quest["locked"], quest["place"], quest["blocked"],
+                   *quest["modes"], *quest["brawlers"])
+            seen.setdefault(key, []).append(quest)
+        for key, found in seen.items():
+            known = quests.get(key, [])
+            for quest, before in zip(found, known):
+                if quest["xp"] is None:
+                    quest["xp"] = before["xp"]
+            quests[key] = found + known[len(found):]
+    return [quest for found in quests.values() for quest in found]
 
 
 def choose(quests, mode, reserve, playing=None, excluded=(), brawlers_info=None, record=None, applied=None, online=None, own=None):

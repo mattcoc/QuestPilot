@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import csv
+import io
 from questpilot.goals import queue_edits
 from questpilot import usage_stats
 from datetime import date, datetime
 from difflib import get_close_matches
 import json
 import logging
+import math
 import shutil
 import threading
 import toml
@@ -186,6 +188,23 @@ class WebDataService:
             return "yes" if bool(value) else "no"
         return value
 
+    def _checked(self, key: str, value_type: str, value: Any):
+        """The value as it is saved; ValueError when the bot could not work with it."""
+        try:
+            parsed = self._deserialize(value_type, value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{key}: a number is needed.") from None
+        if isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
+            if not math.isfinite(parsed) or parsed < 0:
+                raise ValueError(f"{key}: the number cannot be negative.")
+            if key.endswith("confidence") and parsed > 1:
+                raise ValueError(f"{key}: the number must be between 0 and 1.")
+            if key == "emulator_port" and not 1 <= parsed <= 65535:
+                raise ValueError(f"{key}: the port must be between 1 and 65535.")
+            if parsed < 1 and (value_type == "auto_int" or key in {"debug_view_fps", "trophies_multiplier", "perceived_tile_size"}):
+                raise ValueError(f"{key}: the number must be at least 1.")
+        return parsed
+
     def _select_fields(self, config: dict[str, Any], schema: dict[str, tuple[str, Any]]) -> dict[str, Any]:
         selected = {}
         for key, (value_type, default) in schema.items():
@@ -205,7 +224,7 @@ class WebDataService:
             ):
                 continue
             value_type, _default = schema[key]
-            parsed = self._deserialize(value_type, value)
+            parsed = self._checked(key, value_type, value)
             config[key] = self._serialize(value_type, parsed)
         return config
 
@@ -414,6 +433,7 @@ class WebDataService:
             save_brawler_data(normalized_items)
         except Exception as e:
             logger.error(f"Failed to save queue data to file: {e}")
+            raise ValueError("The brawler list could not be saved. Close other programs using it and try again.") from e
         return normalized_items
 
     def _sync_running_queue_from_saved_file(self):
@@ -664,7 +684,10 @@ class WebDataService:
         if section == "bot":
             config = self._load_config("cfg/bot_config.toml")
             if "current_playstyle" in payload:
-                config["current_playstyle"] = str(payload["current_playstyle"])
+                filename = str(payload["current_playstyle"])
+                if not resolve_playstyle_path(filename).is_file():
+                    raise ValueError("This play style does not exist.")
+                config["current_playstyle"] = filename
             self._save_config("cfg/bot_config.toml", self._apply_updates(config, self.BOT_FIELDS, payload))
             return self.get_settings_payload("bot")
         if section == "timers":
@@ -765,7 +788,8 @@ class WebDataService:
 
         grouped: dict[str, dict[str, Any]] = {}
 
-        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        # No file yet: no match was played.
+        with csv_path.open("r", encoding="utf-8-sig", newline="") if file_key else io.StringIO() as handle:
             for row in csv.DictReader(handle):
                 brawler = str(row.get("brawler_name", "")).strip()
                 if not brawler:
@@ -1054,7 +1078,6 @@ class WebDataService:
                             raise ValueError("Expected auto or a positive whole number")
                     parsed = self._deserialize(value_type, value)
                     if isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
-                        import math
                         if not math.isfinite(parsed) or parsed < 0:
                             raise ValueError("Expected a finite nonnegative number")
                         if key.endswith("confidence") and parsed > 1:

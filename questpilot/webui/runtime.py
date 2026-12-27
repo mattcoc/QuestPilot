@@ -61,12 +61,18 @@ if not getattr(sys.stderr, "_is_pyla_redirected", False):
     sys.stderr._is_pyla_redirected = True
 
 
+# A run that worked for a while and then failed (emulator closed, ADB gone) is started again: seconds before each try.
+RESTART_DELAYS = (15, 60, 180)
+WORKED_SECONDS, STABLE_SECONDS = 120, 1800
+
+
 class RuntimeControl:
     def __init__(self, state_callback: Callable[[str], None]):
         self._state_callback = state_callback
         self._stop_event = threading.Event()
         self._pause_requested = threading.Event()
         self.fps = 0.0
+        self.playing_since: float | None = None
 
     def request_pause(self):
         self._pause_requested.set()
@@ -81,10 +87,14 @@ class RuntimeControl:
     def should_stop(self) -> bool:
         return self._stop_event.is_set()
 
+    def wait_stop(self, seconds) -> bool:
+        return self._stop_event.wait(seconds)
+
     def should_pause(self) -> bool:
         return self._pause_requested.is_set() and not self._stop_event.is_set()
 
     def mark_running(self):
+        self.playing_since = self.playing_since or time.monotonic()
         self._state_callback("running")
 
     def mark_paused(self):
@@ -102,6 +112,7 @@ class RuntimeManager:
         self._session_started_at: float | None = None
         self.queue_provider: Callable[[], list[dict[str, Any]]] | None = None
         self._auth_provider: Callable[[], dict[str, Any]] | None = None
+        self.on_failure: Callable[[Exception], None] | None = None
 
     def _set_state(self, state: str):
         with self._lock:
@@ -180,9 +191,38 @@ class RuntimeManager:
 
         return self.start(queue_data, discord_bot)
 
+    def _run_with_restarts(self, queue_data, control, discord_bot):
+        """Run the bot, again after an error when it had been working. An error at the first start is shown at once."""
+        failures, worked = 0, False
+        while True:
+            control.playing_since = None      # set once the bot is connected and in its main loop
+            try:
+                return self.pyla_main(discord_bot, queue_data, runtime_control=control)
+            except Exception as exc:
+                lasted = time.monotonic() - control.playing_since if control.playing_since else 0
+                worked = worked or lasted >= WORKED_SECONDS
+                failures = 1 if lasted >= STABLE_SECONDS else failures + 1
+                if control.should_stop():
+                    print(f"QuestPilot stopped; the last error was: {exc}")
+                    return None
+                if not worked or failures > len(RESTART_DELAYS):
+                    if worked and self.on_failure:
+                        try:
+                            self.on_failure(exc)
+                        except Exception as error:
+                            print(f"Could not send the message about the error ({type(error).__name__}).")
+                    raise
+                traceback.print_exc()
+                delay = RESTART_DELAYS[failures - 1]
+                print(f"QuestPilot had an error, starting again in {delay} s (try {failures} of {len(RESTART_DELAYS)}).")
+                if control.wait_stop(delay):
+                    return None
+                # The list as it was left by the last match, not as it was at the start.
+                queue_data = (self.queue_provider() if self.queue_provider else None) or queue_data
+
     def _run_worker(self, queue_data: list[dict[str, Any]], control: RuntimeControl, discord_bot):
         try:
-            self.pyla_main(discord_bot, queue_data, runtime_control=control)
+            self._run_with_restarts(queue_data, control, discord_bot)
             with self._lock:
                 if self._state != "error":
                     self._state = "idle"

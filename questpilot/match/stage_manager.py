@@ -5,6 +5,7 @@ import cv2
 from questpilot.goals.coach import Coach, read_card
 from questpilot.goals.objectives import focus_of
 from questpilot.goals import queue_edits
+from questpilot.goals.brawl_api import player_brawlers
 from questpilot.chat.messages import MILESTONE
 from questpilot.goals import game_modes
 from questpilot.goals.game_modes import NOT_PLAYED
@@ -42,7 +43,17 @@ def load_image(image_path, scale_factor):
     return resized_image
 
 
-WRONG_BRAWLER_TROPHIES, MODE_RETRY_SECONDS = 100, 600
+WRONG_BRAWLER_TROPHIES, PRESTIGE_JUMP, MODE_RETRY_SECONDS, ACCOUNT_SECONDS = 100, 40, 600, 600
+
+
+def total_trophies(shown, known):
+    """Real trophies of a brawler: at every 1000 the game gives it a prestige badge and shows the count from 0 again."""
+    known = int(known or 0)
+    if shown is None or shown >= 1000:
+        return shown
+    total = max(0, round((known - shown) / 1000)) * 1000 + shown
+    near = PRESTIGE_JUMP if total // 1000 > known // 1000 else WRONG_BRAWLER_TROPHIES
+    return total if abs(total - known) <= near else known // 1000 * 1000 + shown
 
 
 class StageManager:
@@ -92,6 +103,7 @@ class StageManager:
         }
         self.matches_since_last_webhook_ping = 0
         self.milestones = {}
+        self.account, self.account_at, self.account_checked = {}, 0, None
         self.ping_every_x_match = load_toml_as_dict("cfg/webhook_config.toml")['ping_every_x_match']
         self.runtime_control = runtime_control
         self.ping_when_stuck = load_toml_as_dict("cfg/webhook_config.toml")["ping_when_stuck"]
@@ -190,7 +202,7 @@ class StageManager:
             return True
         current = self.brawlers_pick_data[0]
         if current.get("quest") and self.quests.trophies is not None:
-            self.Trophy_observer.current_trophies = self.quests.trophies
+            self.Trophy_observer.current_trophies = total_trophies(self.quests.trophies, self.Trophy_observer.current_trophies)
         playing = normalize_brawler_filename(current["brawler"])
         if not current["automatically_pick"] and self.quests.selected != playing:
             playing = None
@@ -225,13 +237,18 @@ class StageManager:
         self.quests.tries = 0
         finished = self.quests.active and target is None
         self.quests.active = target is not None
-        if brawler != playing:
+        # The brawler of a quest can also be the first of the list: it goes on from its own entry, with its goal.
+        if brawler != playing or (brawler == reserve and current.get("quest")):
             self._drop_quest_brawler()
             if brawler != reserve:
                 self.quests.read_lobby()
+                known = self.account_trophies(brawler)
+                if known is None:
+                    known = next((item["trophies"] for item in self.brawlers_pick_data
+                                  if normalize_brawler_filename(item["brawler"]) == brawler), 0)
                 self.brawlers_pick_data.insert(0, {
                     "brawler": brawler, "type": "wins", "push_until": 0, "wins": 0, "win_streak": 0,
-                    "trophies": self.quests.trophies or 0, "automatically_pick": True, "quest": True})
+                    "trophies": total_trophies(self.quests.trophies, known) or 0, "automatically_pick": True, "quest": True})
             self._load_progress()
         if finished or self.quests.completed:
             self.report_quests(finished)
@@ -267,20 +284,43 @@ class StageManager:
         self._load_progress()
         return True
 
+    def account_trophies(self, brawler):
+        """Trophies of a brawler from the Brawl Stars API, or None without a player tag and key."""
+        if time.time() - self.account_at > ACCOUNT_SECONDS:
+            self.account_at = time.time()
+            try:
+                self.account = player_brawlers(load_toml_as_dict("cfg/general_config.toml").get("player_tag"),
+                                               load_toml_as_dict("cfg/webhook_config.toml").get("brawl_stars_key"))
+            except ValueError:
+                self.account = {}
+        return self.account.get(normalize_brawler_filename(brawler), (None,))[0]
+
+    def check_prestige(self):
+        """Once per brawler: a list that counts from the last prestige gets the missing thousands from the API."""
+        item, observer = self.brawlers_pick_data[0], self.Trophy_observer
+        if self.account_checked == item["brawler"]:
+            return
+        self.account_checked = item["brawler"]
+        real = self.account_trophies(item["brawler"])
+        if real is not None and abs(real - int(observer.current_trophies or 0)) > 500:
+            observer.change_trophies(real)
+            item["trophies"] = real
+
     def sync_trophies(self):
         """Correct the count with the number in the lobby. The game counts up after a match, so a new number is read twice.
         A number too far from the known one means that another brawler is selected: True when it has to be picked again."""
         item, observer = self.brawlers_pick_data[0], self.Trophy_observer
         if item.get("quest") or not self.quests.ocr:
             return False
+        self.check_prestige()
         tokens = self.quests.read()
         self.quests.lobby_mode, self.quests.lobby_size = lobby_mode(tokens)
-        found = lobby_trophies(tokens)
+        found = total_trophies(lobby_trophies(tokens), observer.current_trophies)
         if found == observer.current_trophies:
             self.doubted = None
         if found is None or found == observer.current_trophies or self._sleep_interruptible(1.5):
             return False
-        again = lobby_trophies(self.quests.read())
+        again = total_trophies(lobby_trophies(self.quests.read()), observer.current_trophies)
         far = again is not None and abs(again - int(observer.current_trophies or 0)) > WRONG_BRAWLER_TROPHIES
         if again is None or again == observer.current_trophies or (far and again != found):
             return False
@@ -384,7 +424,6 @@ class StageManager:
             if not self._pick_from_list():
                 return
         self._save_queue()
-        self.matches_since_last_webhook_ping += 1
         if self.ping_every_x_match and self.matches_since_last_webhook_ping >= self.ping_every_x_match:
             screenshot = self.window_controller.screenshot()
             notify_user("regular_matches_ping", screenshot, self)
@@ -547,7 +586,7 @@ class StageManager:
         if self.quests.lobby_mode == "SHOWDOWN":
             self.coach.match, self.coach.values, self.coach.card = None, {}, None
             return
-        self.coach.start(normalize_brawler_filename(self.brawlers_pick_data[0]["brawler"]), self.quests.focus)
+        self.coach.start(normalize_brawler_filename(self.brawlers_pick_data[0]["brawler"]), self.quests.focus, self.quests.lobby_mode)
 
     def read_player_card(self, screenshot):
         """The player's numbers on the first page of the results: read until two readings agree, they may still be moving."""
@@ -589,8 +628,12 @@ class StageManager:
     def read_showdown_result(self, screenshot, raw="solo_showdown"):
         """The place and the trophies of a Showdown whose title is "Rank: 6" or "You are #1!"."""
         rank, gain = self.quests.read_rank(screenshot)
-        size = "solo" if self.quests.showdown == "SOLO" else "trio"
         seen = raw.split("_")[-1]
+        if rank is None and not seen.isdigit() and self.quests.ocr and not self._sleep_interruptible(0.7, allow_pause=False):
+            rank, gain = self.quests.read_rank(self.window_controller.screenshot())      # the title was still moving
+        # The title alone says solo when the lobby was not read.
+        solo = self.quests.showdown == "SOLO" or (not seen.isdigit() and self.quests.lobby_size is None)
+        size = "solo" if solo else "trio"
         place = rank - 1 if rank else int(seen) if seen.isdigit() else 9
         result = self.Trophy_observer.parse_game_result(f"{size}_showdown_{place}")
         if gain is not None:
@@ -626,7 +669,9 @@ class StageManager:
                 self.Trophy_observer.add_win(parsed_result)
                 game_modes.record(self.quests.lobby_mode, normalize_brawler_filename(current_brawler), parsed_result.result.value)
                 self.quests.matches += 1
-                play_again = self.play_again_on_win and not self.quests.due()
+                self.matches_since_last_webhook_ping += 1
+                # Play Again leaves the results before the page with the progress of the quests.
+                play_again = self.play_again_on_win and not self.quests.active and not self.quests.due()
                 self.time_since_last_stat_change = time.time()
                 self.brawlers_pick_data[0][self.brawlers_pick_data[0]['type']] = self.progress()
                 self.brawlers_pick_data[0]['win_streak'] = self.Trophy_observer.win_streak

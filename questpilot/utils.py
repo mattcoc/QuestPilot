@@ -3,6 +3,7 @@ import io
 import math
 import os
 import random
+import threading
 import time
 from io import BytesIO
 import ctypes
@@ -12,7 +13,7 @@ import requests
 import toml
 from PIL import Image
 import cv2
-from questpilot.chat.messages import notification
+from questpilot.chat.messages import RED, Message, notification
 from packaging import version
 import traceback
 
@@ -74,17 +75,52 @@ def load_toml_as_dict(file_path, cache=True):
             return data
     except Exception as e:
         print(f"Error loading {full_path}: {e}")
-        return {}
+        # The last good reading, when there is one: an empty dict would look like a file without settings.
+        return cached_toml.get(str(full_path), {})
 
 def invalidate_toml_cache(file_path):
     full_path = PROJECT_ROOT / str(file_path).lstrip('/\\')
     cached_toml.pop(str(full_path), None)
 
 
+_WRITE_LOCK = threading.Lock()
+
+
+def write_text_atomic(path, text):
+    """Replace a file in one step: a crash or a reader in the meantime never finds it empty or half written."""
+    path = Path(path)
+    temporary = path.with_name(path.name + ".tmp")
+    with _WRITE_LOCK:
+        with open(temporary, 'w', encoding='utf-8') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        for _ in range(20):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:     # Windows: someone is reading the file right now
+                time.sleep(0.02)
+        # A program keeps it open: writing into it still works.
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        temporary.unlink(missing_ok=True)
+
+
 def save_dict_as_toml(data, file_path):
     full_path = PROJECT_ROOT / str(file_path).lstrip('/\\')
-    with open(full_path, 'w', encoding='utf-8') as f:
-        toml.dump(data, f)
+    text = toml.dumps(data)
+    if full_path.exists():
+        try:
+            toml.loads(full_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError, IndexError):
+            # Broken by hand: what is saved now may miss its settings, so the original is kept next to it.
+            try:
+                os.replace(full_path, full_path.with_name(full_path.name + ".broken"))
+                print(f"{full_path.name} could not be read: the old file is kept as {full_path.name}.broken")
+            except OSError:
+                pass
+    write_text_atomic(full_path, text)
     cached_toml[str(full_path)] = data
 
 
@@ -132,8 +168,7 @@ def save_brawler_data(data):
     Save the given data to a json file. As a list of dictionaries.
     """
     queue_path = resolve_project_path("latest_brawler_data.json")
-    with open(queue_path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=4)
+    write_text_atomic(queue_path, json.dumps(data, indent=4))
 
 
 def load_brawler_data(reached=False):
@@ -250,8 +285,7 @@ def load_brawlers_info():
 
 
 def update_brawlers_info(brawlers_info):
-    with open(brawlers_info_file_path, 'w') as f:
-        json.dump(brawlers_info, f, indent=4)
+    write_text_atomic(brawlers_info_file_path, json.dumps(brawlers_info, indent=4))
 
 
 def get_brawler_list():
@@ -289,7 +323,7 @@ def update_missing_brawlers_info(brawlers):
 
 def get_brawler_info(brawler_name):
     url = f'https://{api_base_url}/get_brawler_info'  # Adjust the URL if necessary
-    response = requests.post(url, json={'brawler_name': brawler_name})
+    response = requests.post(url, json={'brawler_name': brawler_name}, timeout=15)
     if response.status_code == 200:
         data = response.json()
         return data.get('info', [])
@@ -303,7 +337,7 @@ def save_brawler_icon(brawler_name):
     brawler_name_clean = brawler_name.lower().replace(' ', '').replace('-', '').replace('.', '').replace('&',
                                                                                                          '')
     brawlers_url = "https://api.brawlapi.com/v1/brawlers"
-    response = requests.get(brawlers_url)
+    response = requests.get(brawlers_url, timeout=15)
     if response.status_code != 200:
         print(f"Failed to fetch brawlers from API: {response.status_code}")
         return
@@ -314,7 +348,7 @@ def save_brawler_icon(brawler_name):
         api_brawler_name = brawler_obj['name'].lower().replace(' ', '').replace('-', '').replace('.', '').replace('&', '')
         if api_brawler_name == brawler_name_clean:
             icon_url = brawler_obj['imageUrl2']
-            img_response = requests.get(icon_url)
+            img_response = requests.get(icon_url, timeout=15)
             if img_response.status_code == 200:
                 image = Image.open(BytesIO(img_response.content))
                 safe_name = os.path.basename(brawler_name_clean).replace('/', '').replace('\\', '')
@@ -334,7 +368,7 @@ DOWNLOAD_URL = "https://pyla-ai.angelfirela.dev/download"
 
 def get_latest_version():
     url = f'https://{api_base_url}/check_version'
-    response = requests.get(url)
+    response = requests.get(url, timeout=15)
     if response.status_code == 200:
         data = response.json()
         return data.get('version', '')
@@ -370,18 +404,46 @@ def check_version():
 
 
 def notify_user(message_type, screenshot, stage_manager) -> None:
+    """The text is written now, from the state of this moment; sending takes seconds and happens on its own thread."""
+    config = load_toml_as_dict("cfg/webhook_config.toml")
+    if not notifications_configured(config):
+        print("Couldn't notify: no Discord webhook or Telegram bot configured.")
+        return
+    send_in_background(notification(message_type, stage_manager), screenshot)
+
+
+def notifications_configured(config):
+    return bool(config["webhook_url"].strip() or config["telegram_token"].strip() and config["telegram_chat_id"].strip())
+
+
+def notify_crash(error) -> None:
+    """QuestPilot gave up after an error; there is no game screen to show."""
+    config = load_toml_as_dict("cfg/webhook_config.toml")
+    if config_bool(config.get("ping_when_stuck"), True) and notifications_configured(config):
+        send_in_background(Message("QuestPilot stopped after an error", color=RED).add(
+            [str(error).strip().split("\n")[0][:300], "Check the emulator, then press Start."]), None)
+
+
+_SEND_LOCK = threading.Lock()
+
+
+def send_in_background(message, screenshot):
+    # Not a daemon: a message sent just before the program ends still arrives.
+    threading.Thread(target=send_message, args=(message, screenshot), name="pyla-notify").start()
+
+
+def send_message(message, screenshot) -> None:
+    with _SEND_LOCK:
+        _send_message(message, screenshot)
+
+
+def _send_message(message, screenshot) -> None:
     user_id = load_toml_as_dict("cfg/webhook_config.toml")["discord_id"].strip()
     webhook_url = load_toml_as_dict("cfg/webhook_config.toml")["webhook_url"].strip()
     telegram_token = load_toml_as_dict("cfg/webhook_config.toml")["telegram_token"].strip()
     telegram_chat_id = load_toml_as_dict("cfg/webhook_config.toml")["telegram_chat_id"].strip()
     has_discord = webhook_url
     has_telegram = telegram_token and telegram_chat_id
-
-    if not has_discord and not has_telegram:
-        print("Couldn't notify: no Discord webhook or Telegram bot configured.")
-        return
-
-    message = notification(message_type, stage_manager)
 
     image_buffer = None
     if screenshot is not None:
@@ -463,7 +525,7 @@ def get_discord_link():
     if api_base_url == "localhost":
         return "https://discord.gg/xUusk3fw4A"
     url = f'https://{api_base_url}/get_discord_link'
-    response = requests.get(url)
+    response = requests.get(url, timeout=15)
     if response.status_code == 200:
         data = response.json()
         return data.get('link', '')
@@ -473,7 +535,7 @@ def get_discord_link():
 
 def get_online_wall_model_hash():
     url = f'https://{api_base_url}/get_wall_model_hash'
-    response = requests.get(url)
+    response = requests.get(url, timeout=15)
     if response.status_code == 200:
         data = response.json()
         return data.get('hash', '')
@@ -507,7 +569,7 @@ def current_wall_model_is_latest() -> bool:
 def get_latest_wall_model_file():
     #download the new model to replace the current file and also updates the tile list
     url = f'https://{api_base_url}/get_wall_model_file'
-    response = requests.get(url)
+    response = requests.get(url, timeout=60)
     if response.status_code == 200:
         with open("./models/tileDetector.onnx", "wb") as file:
             file.write(response.content)
@@ -518,7 +580,7 @@ def get_latest_wall_model_file():
 
 def get_latest_wall_model_classes():
     url = f'https://{api_base_url}/get_wall_model_classes'
-    response = requests.get(url)
+    response = requests.get(url, timeout=15)
     if response.status_code == 200:
         data = response.json()
         return data.get('classes', [])

@@ -20,7 +20,7 @@ from questpilot.goals import game_modes
 from questpilot.goals.coach import apply_suggestion, report
 from questpilot.goals.quests import load_snapshot
 from questpilot.chat.telegram_bot import TelegramBot
-from questpilot.utils import get_brawler_icon_path, normalize_brawler_filename, resolve_within
+from questpilot.utils import get_brawler_icon_path, normalize_brawler_filename, notify_crash, resolve_within
 from .runtime import RuntimeManager
 from .services import WebDataService
 
@@ -113,6 +113,7 @@ def create_app(pyla_main, start_discord_bot=False):
     data_service = WebDataService(runtime_manager)
     discord_bot = DiscordBot(runtime_manager, data_service)
     runtime_manager.configure_start_gate(data_service.get_queue_data, data_service.get_auth_state)
+    runtime_manager.on_failure = notify_crash
     app.config["runtime_manager"] = runtime_manager
     app.config["data_service"] = data_service
     app.config["discord_bot"] = discord_bot

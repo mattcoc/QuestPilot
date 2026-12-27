@@ -6,6 +6,7 @@ import os
 import random
 import threading
 import time
+from statistics import NormalDist
 
 import cv2
 
@@ -26,6 +27,9 @@ ABORT_MATCHES, HALF_MATCHES, FULL_MATCHES = 8, 15, 30
 SURE, WORSE = 1.7, -2.0
 MIN_MINUTES, MAX_MINUTES = 0.4, 8
 BIAS = 0.4
+# Chance of a suggestion when all the brawlers are really the same: to show it as a first sign, and to call it sure.
+FIRST_SIGN, FAIRLY_SURE = 0.10, 0.025
+BALL_MODES = ("BRAWLBALL", "BRAWLHOCKEY", "BASKETBRAWL", "VOLLEYBRAWL")
 CARDS = {"victory": (410, 541, 481, 726, 776), "defeat": (335, 453, 400, 730, 774)}
 UNITS = {"defeat": "kills", "damage": "damage", "heal": "healing"}
 TEXTS = {
@@ -125,11 +129,18 @@ def verdict(matches, objective):
     return decision, gain, len(usual), len(changed)
 
 
-def next_trial(tuned, objective, last):
+def counts_in(param, mode):
+    """Whether a number changes anything in this mode; an unknown mode is taken as one without a ball."""
+    return param != "ball" or mode in BALL_MODES
+
+
+def next_trial(tuned, objective, last, mode=None):
     """The next value to try after the last one: every number of the play style in turn, up and then down."""
     options = [(name, sign) for name, p in PARAMS.items() if objective in p["objectives"] for sign in (1, -1)]
     start = options.index(tuple(last)) + 1 if last and tuple(last) in options else 0
     for name, sign in options[start:] + options[:start]:
+        if not counts_in(name, mode):
+            continue
         p, value = PARAMS[name], tuned.get(name, 1.0)
         new = round(max(p["min"], min(p["max"], value + sign * p["step"])), 2)
         if new != value:
@@ -173,7 +184,11 @@ class Coach:
     def group(self, brawler, objective):
         return f"{self.style}|{role(self.brawlers_info.get(brawler, {}))}|{objective}"
 
-    def start(self, brawler, objective):
+    def measurable(self, brawler, objective):
+        """The results card shows healing for a Support and damage for the others: without its number a trial never ends."""
+        return objective not in ("damage", "heal") or (role(self.brawlers_info.get(brawler, {})) == "Support") == (objective == "heal")
+
+    def start(self, brawler, objective, mode=None):
         """Decide the numbers for the match about to start."""
         self.values, self.card = {}, None
         self.match = {"time": time.time(), "brawler": brawler, "objective": objective, "changed": False, "trial": None}
@@ -184,8 +199,10 @@ class Coach:
             group = self.group(brawler, objective)
             self.values = dict(data["tuned"].get(group, {}))
             trial = data["trials"].get(group, {})
+            if not self.measurable(brawler, objective) or ("param" in trial and not counts_in(trial["param"], mode)):
+                return
             if "param" not in trial:
-                found = next_trial(self.values, objective, trial.get("last"))
+                found = next_trial(self.values, objective, trial.get("last"), mode)
                 if not found:
                     return
                 data["last_trial"] += 1
@@ -261,42 +278,51 @@ def own_rates(matches):
     return rates
 
 
-def suggestions(data, record, brawlers_info):
-    found = []
+def needed(chance, compared):
+    """Standard errors a difference needs when it is the most striking among this many brawlers."""
+    return NormalDist().inv_cdf(1 - chance / max(1, compared))
 
-    def add(kind, name, rate, others, strength, applicable=True):
-        if strength >= 1.28:
-            key = f"{kind}:{name}"
-            found.append({"id": key, "kind": kind, "brawler": name, "text": TEXTS[kind], "rate": rate, "others": others,
-                          "sure": strength >= 1.96, "strength": round(strength, 2),
-                          "applicable": applicable, "applied": bool(data["applied"].get(key))})
+
+def suggestions(data, record, brawlers_info):
+    """What stands out, and everything the user applied: it counts until it is undone, so it must stay visible."""
+    found = []
+    applied = {tuple(key.split(":", 1)) for key, on in data["applied"].items() if on}
+
+    def add(kind, name, rate, others, strength, compared, applicable=True):
+        on = (kind, name) in applied
+        if on or strength >= needed(FIRST_SIGN, compared):
+            found.append({"id": f"{kind}:{name}", "kind": kind, "brawler": name, "text": TEXTS[kind], "rate": rate, "others": others,
+                          "sure": strength >= needed(FAIRLY_SURE, compared), "strength": round(strength, 2),
+                          "applicable": applicable, "applied": on})
 
     wins, played = sum(w for w, _ in record.values()), sum(n for _, n in record.values())
-    for name, (won, n) in record.items():
+    enough = [name for name, (_, n) in record.items() if n >= 10 and played - n >= 20]
+    for name in dict.fromkeys(enough + [name for kind, name in applied if kind == "avoid"]):
+        won, n = record.get(name, (0, 0))
         others, others_won = played - n, wins - won
-        if n >= 10 and others >= 20:
-            add("avoid", name, round(100 * won / n), round(100 * others_won / others), -proportions(won, n, others_won, others))
+        strength = -proportions(won, n, others_won, others) if n and others else 0.0
+        add("avoid", name, round(100 * won / max(1, n)), round(100 * others_won / max(1, others)), strength, len(enough))
 
     for objective, unit in UNITS.items():
-        known = {}
+        values = {}
         for m in data["matches"]:
             if m.get(unit) is not None and m.get("minutes") and (objective != "heal" or fit(m["brawler"], "heal", brawlers_info) > NO_HEALING):
-                known.setdefault(m["brawler"], []).append(m[unit] / m["minutes"])
-        known = {name: values for name, values in known.items() if len(values) >= 6}
-        if len(known) < 2:
-            continue
-        name = max(known, key=lambda n: mean(known[n]))
-        rest = [v for other, values in known.items() if other != name for v in values]
-        best, usual = mean(known[name]), mean(rest)
-        if best >= 1.2 * usual:
-            digits = 1 if objective == "defeat" else None
-            add(f"best_{objective}", name, round(best, digits), round(usual, digits), welch(rest, known[name]))
+                values.setdefault(m["brawler"], []).append(m[unit] / m["minutes"])
+        known = {name: rates for name, rates in values.items() if len(rates) >= 6}
+        kind, digits = f"best_{objective}", 1 if objective == "defeat" else None
+        best = max(known, key=lambda n: mean(known[n])) if len(known) > 1 else None
+        for name in dict.fromkeys([best] * (best is not None) + [name for k, name in applied if k == kind]):
+            own, rest = values.get(name, []), [v for other, rates in known.items() if other != name for v in rates]
+            rate, usual = mean(own) if own else 0, mean(rest) if rest else 0
+            if (kind, name) in applied or rate >= 1.2 * usual:
+                add(kind, name, round(rate, digits), round(usual, digits), welch(rest, own), len(known))
 
-    for name in {m["brawler"] for m in data["matches"]}:
+    names = {m["brawler"] for m in data["matches"]}
+    for name in names:
         own = per_match([m for m in data["matches"] if m["brawler"] == name], "deaths")
         rest = per_match([m for m in data["matches"] if m["brawler"] != name], "deaths")
         if len(own) >= 8 and len(rest) >= 16 and mean(own) >= 1.4 * mean(rest):
-            add("deaths", name, round(mean(own), 1), round(mean(rest), 1), welch(rest, own), applicable=False)
+            add("deaths", name, round(mean(own), 1), round(mean(rest), 1), welch(rest, own), len(names), applicable=False)
     return sorted(found, key=lambda s: (s["applied"], -s["strength"]))
 
 

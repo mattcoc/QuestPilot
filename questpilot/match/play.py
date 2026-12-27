@@ -1272,6 +1272,8 @@ class Play:
         recognised_screen = state is not None and state != "match"
         if recognised_screen:
             self.reset_senses()
+        elif self.projectile_sense:
+            self.projectile_sense.prepare(frame)
         data = self.get_main_data(frame, detect=not recognised_screen)
         # Walls are only used while the player is played: not updated once it has been missing for a second (dead,
         # spectating, loading); a player seen on this frame updates them at once.

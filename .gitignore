@@ -17,6 +17,7 @@ coach.json
 online_stats.json
 game_modes.json
 *.tmp
+*.broken
 questpilot.log
 cfg/usage_stats.json
 cfg/seen_announcements.json

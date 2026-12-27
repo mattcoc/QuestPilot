@@ -456,6 +456,8 @@ class Detect:
         step_x = max(1, int(self.tile_size / scale_x))
         step_y = max(1, int(self.tile_size / scale_y))
         rows = []
+        ids, confidence = np.ascontiguousarray(ids), np.ascontiguousarray(confidence)
+        present = cv2.calcHist([ids], [0], None, [256], [0, 256]).ravel()
 
         for class_id, name in enumerate(self.semantic_names):
             tile_name = _SEMANTIC_TILE_NAMES.get(name)
@@ -463,17 +465,23 @@ class Detect:
                 continue
             minimum = 0.0 if name == 'out_of_bounds' else max(
                 conf_tresh, {'rope_fence': .65, 'water': .75}.get(name, .60))
-            region = np.ascontiguousarray((ids == class_id) & (confidence >= minimum), dtype=np.uint8)
-            if not region.any():
+            if not present[class_id]:
+                continue
+            region = cv2.bitwise_and(cv2.inRange(ids, class_id, class_id), cv2.compare(confidence, minimum, cv2.CMP_GE))
+            if not cv2.countNonZero(region):
                 continue
             if name != 'out_of_bounds':
                 # Same small/weak-component rejection as the deployed semantic model.
                 n, labels, stats, _ = cv2.connectedComponentsWithStats(region, connectivity=8)
-                area = stats[:, cv2.CC_STAT_AREA]
-                mean = np.bincount(labels.ravel(), weights=confidence.ravel(), minlength=n) / np.maximum(area, 1)
-                keep = (area >= .0006 * new_w * new_h) & (mean >= .80)
-                keep[0] = False
-                region = keep[labels].astype(np.uint8)
+                region = np.zeros_like(region)
+                for i in range(1, n):
+                    left, top, width, height, area = stats[i]
+                    if area < .0006 * new_w * new_h:
+                        continue
+                    part = slice(top, top + height), slice(left, left + width)
+                    component = cv2.inRange(labels[part], i, i)
+                    if cv2.mean(confidence[part], component)[0] >= .80:
+                        region[part] |= component
 
             x0, y0, width, height = cv2.boundingRect(region)
             output_id = self.classes.index(tile_name)
@@ -484,7 +492,7 @@ class Detect:
                     bx, by, bw, bh = cv2.boundingRect(cell)
                     if not bw or not bh:
                         continue
-                    score = float(confidence[y:y + step_y, x:x + step_x][cell > 0].mean())
+                    score = cv2.mean(confidence[y:y + step_y, x:x + step_x], cell)[0]
                     rows.append([int((x + bx) * scale_x), int((y + by) * scale_y),
                                  min(orig_w, int(np.ceil((x + bx + bw) * scale_x))),
                                  min(orig_h, int(np.ceil((y + by + bh) * scale_y))), score, output_id])

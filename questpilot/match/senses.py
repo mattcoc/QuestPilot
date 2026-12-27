@@ -2,6 +2,7 @@
 import heapq
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -97,6 +98,8 @@ class ProjectileSense:
 
     def __init__(self, find_shots=True):
         self.find_shots = find_shots
+        self.worker = ThreadPoolExecutor(1, thread_name_prefix="camera")
+        self.prepared = None
         self.reset()
 
     def reset(self):
@@ -123,6 +126,18 @@ class ProjectileSense:
         identity[:2, 2] *= 2
         return identity
 
+    def shrink(self, frame, previous):
+        small = cv2.resize(frame, self.SIZE, interpolation=cv2.INTER_AREA)
+        gray = cv2.cvtColor(cv2.resize(small, (self.SIZE[0] // 2, self.SIZE[1] // 2), interpolation=cv2.INTER_AREA),
+                            cv2.COLOR_RGB2GRAY)
+        return small, gray, np.eye(3) if previous is None else self.camera(previous, gray)
+
+    def prepare(self, frame):
+        """Starts on the frame in the background, while the entity model runs."""
+        if frame is not self.last_frame:
+            previous = self.frames[-1][1] if self.frames else None
+            self.prepared = frame, previous, self.worker.submit(self.shrink, frame, previous)
+
     def update(self, frame, now, player, entities):
         """The camera motion since the last frame, or None when the frame is not new."""
         if frame is self.last_frame:
@@ -132,10 +147,12 @@ class ProjectileSense:
             self.frames, self.tracks, self.projectiles, self.trail = [], [], [], []
         width, height = self.SIZE
         scale = frame.shape[1] / width
-        small = cv2.resize(frame, self.SIZE, interpolation=cv2.INTER_AREA)
-        gray = cv2.cvtColor(cv2.resize(small, (width // 2, height // 2), interpolation=cv2.INTER_AREA),
-                            cv2.COLOR_RGB2GRAY)
-        motion = self.camera(self.frames[-1][1], gray) if self.frames else np.eye(3)
+        previous = self.frames[-1][1] if self.frames else None
+        if self.prepared and self.prepared[0] is frame and self.prepared[1] is previous:
+            small, gray, motion = self.prepared[2].result()
+        else:
+            small, gray, motion = self.shrink(frame, previous)
+        self.prepared = None
         self.frames.append((small, gray, now, motion, [[v / scale for v in box[:4]] for box in entities]))
         self.frames = self.frames[-2 * self.STEP - 1:]
         if len(self.frames) < 2 * self.STEP + 1:

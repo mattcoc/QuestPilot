@@ -191,15 +191,17 @@ STATE_CHECK_INTERVAL_PLAYING = 0.3
 STATE_CHECK_INTERVAL_MENUS = 0.5
 PLAYER_SEEN_SECONDS = 1.0
 FULL_STATE_CHECK_SECONDS = 2.0
+# Longest wait of the main loop for a new picture.
+FRAME_WAIT_SECONDS = 0.05
 
 
 class ForegroundAppCheck(threading.Thread):
-    """One ADB query of the foreground app; result: (package, is it Brawl Stars, error or None)."""
+    """One ADB query of the foreground app; result: (package, is it Brawl Stars, error or None, is its process alive)."""
 
     def __init__(self, window_controller):
         super().__init__(daemon=True, name="pyla-app-check")
         self.window_controller = window_controller
-        self.result = (None, True, None)
+        self.result = (None, True, None, True)
         self.started_at = time.time()
         self.start()
 
@@ -207,9 +209,10 @@ class ForegroundAppCheck(threading.Thread):
         try:
             self.window_controller.close_notification_panel()
             opened_app = self.window_controller.device.app_current().package.strip()
-            self.result = (opened_app, self.window_controller.is_brawl_stars_package(opened_app), None)
+            in_front = self.window_controller.is_brawl_stars_package(opened_app)
+            self.result = (opened_app, in_front, None, not in_front or self.window_controller.is_game_running())
         except Exception as exc:  # AdbError and friends: handled by reconnecting, as a failed check always was
-            self.result = (None, False, exc)
+            self.result = (None, False, exc, True)
 
 
 def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
@@ -256,6 +259,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             self.state_checker_stop_event = threading.Event()
             self.state_checker_thread = None
             self._app_check = None
+            self.dead_checks = 0
             self.update_trophy_observer()
 
             self.run_for_minutes = int(load_toml_as_dict("cfg/general_config.toml")['run_for_minutes'])
@@ -449,7 +453,13 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
 
             if not self.should_stop():
                 self.runtime_control.mark_running()
-                self.time_since_last_webhook_ping = time.time()
+                now = time.time()
+                self.time_since_last_webhook_ping = now
+                # Nobody was playing during the pause: that time does not mean the game is stuck.
+                self.Play.time_since_detections.update(player=now, enemy=now)
+                self.Play.time_since_last_proceeding = now
+                self.time_since_checked_if_brawl_stars_crashed = now
+                self.frozen_screen_watch.reset()
                 print("Pause released, resuming run.")
 
         def handle_pause_request(self):
@@ -494,7 +504,8 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                 self.time_since_checked_if_brawl_stars_crashed = c_time
                 self._app_check = ForegroundAppCheck(self.window_controller)
 
-        def handle_foreground_app(self, opened_app, is_brawl_stars, error):
+        def handle_foreground_app(self, opened_app, is_brawl_stars, error, running=True):
+            self.dead_checks = 0 if running else self.dead_checks + 1
             if error is not None:
                 print("There was an error checking if Brawl Stars is running. Attempting to reconnect scrcpy...")
                 if not self.window_controller.reconnect_scrcpy():
@@ -502,13 +513,18 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                     self.restart_brawl_stars()
             elif not is_brawl_stars:
                 print(f"Brawl stars has crashed, {opened_app} is the app opened ! Restarting...")
-                self.window_controller.device.app_start(self.window_controller.BRAWL_STARS_PACKAGE)
+                self.window_controller.open_brawl_stars()
                 time.sleep(3)
                 self.time_since_checked_if_brawl_stars_crashed = time.time()
+            elif self.dead_checks >= 2:
+                print("Brawl Stars closed but its screen is still there. Restarting it...")
+                self.dead_checks = 0
+                self.restart_brawl_stars()
 
         def main(self):
             s_time = time.time()
             c = 0
+            last_received_at = None
             self.time_since_last_webhook_ping = time.time()
             if self.runtime_control:
                 self.runtime_control.mark_running()
@@ -564,7 +580,12 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                     s_time = t_now
                     c = 0
                 self.check_and_handle_brawl_stars_crash()
-                frame = self.window_controller.screenshot()
+                # Looking twice at the same picture finds nothing new and slows down the capture. The wait is short, so
+                # that what goes by the clock (a held attack, the checks below) goes on while the screen is still.
+                self.window_controller.wait_for_new_frame(last_received_at, timeout=FRAME_WAIT_SECONDS)
+                frame, last_received_at, _ = self.window_controller.screenshot_with_timing()
+                if frame is None:       # the capture is being restarted by another thread
+                    continue
 
                 _, last_ft = self.window_controller.get_latest_frame()
                 if last_ft > 0 and (t_now - last_ft) > self.window_controller.FRAME_STALE_TIMEOUT:
@@ -595,10 +616,22 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                     if work_time < target_period:
                         time.sleep(target_period - work_time)
 
+        def clean_up(self):
+            """Leave nothing running, however the run ended, also when __init__ stopped halfway."""
+            if getattr(self, "state_checker_stop_event", None):
+                self.stop_state_checker()
+            if getattr(self, "window_controller", None):
+                self.window_controller.close()
+            discord_bot.set_window_controller(None)
+
     os.makedirs("debug_frames", exist_ok=True)
     download_ball_model()
-    main = Main()
-    main.main()
+    main = Main.__new__(Main)
+    try:
+        main.__init__()
+        main.main()
+    finally:
+        main.clean_up()
 
 
 all_brawlers = get_brawler_list()

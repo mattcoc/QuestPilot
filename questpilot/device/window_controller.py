@@ -121,6 +121,7 @@ FAST_FRAME_SECONDS = 0.25
 
 class WindowController:
     match_logger = None
+    closed = False
 
     def __init__(self, max_fps="auto"):
         self.scale_factor = None
@@ -165,6 +166,7 @@ class WindowController:
             self.start_fast_capture()
 
         except Exception:
+            self.close()
             raise Exception(f"Error during ADB/scrcpy initialization\nFailed to connect to the emulator/device.\nMake sure you have ADB enabled in your emulator settings. If you don't know how, check https://vimeo.com/1174882529?fl=pl&fe=s.\n if it still doesn't work, check https://discord.com/channels/1205263029269438574/1227618442073342002/1499331741838610433 to try fixing it.")
         self.are_we_moving = False
         self.PID_JOYSTICK = 1
@@ -242,6 +244,8 @@ class WindowController:
 
     def reconnect_scrcpy(self, max_retries=3):
         for attempt in range(1, max_retries + 1):
+            if self.closed:
+                return False
             print(f"Scrcpy reconnect attempt {attempt}/{max_retries}")
             try:
                 self.scrcpy_client.stop()
@@ -289,11 +293,24 @@ class WindowController:
 
     restarted_at = 0
 
+    def with_reconnect(self, action):
+        """Run an ADB action; when it fails, connect again and try once more."""
+        try:
+            return action()
+        except Exception as error:
+            print(f"ADB did not answer ({type(error).__name__}), connecting again.")
+            if not self.reconnect_scrcpy():
+                raise
+            return action()
+
+    def open_brawl_stars(self):
+        self.with_reconnect(lambda: self.device.app_start(self.BRAWL_STARS_PACKAGE))
+
     def restart_brawl_stars(self):
-        self.device.app_stop(self.BRAWL_STARS_PACKAGE)
+        self.with_reconnect(lambda: self.device.app_stop(self.BRAWL_STARS_PACKAGE))
         time.sleep(1)
         self.close_notification_panel()
-        self.device.app_start(self.BRAWL_STARS_PACKAGE)
+        self.open_brawl_stars()
         time.sleep(3)
         self.restarted_at = time.time()
         print("Brawl stars restarted successfully.")
@@ -304,6 +321,11 @@ class WindowController:
             self.device.shell("cmd statusbar collapse", timeout=5)
         except Exception as e:
             print(f"Notification panel not closed ({type(e).__name__}).")
+
+    def is_game_running(self):
+        """False when the game's process is gone: its start screen can stay in front without it."""
+        out = self.device.shell(f"pidof {self.BRAWL_STARS_PACKAGE.strip()}; echo checked", timeout=5).split()
+        return "checked" not in out or len(out) > 1
 
     def game_file_table_size(self):
         """Open-file table of the game, a power of two: 32768 means more than 16384 files, half of Android's limit."""
@@ -501,7 +523,8 @@ class WindowController:
 
         try:
             # Android's `input text` command uses %s to represent a space.
-            self.device.shell(["input", "text", text.replace(" ", "%s")], timeout=5)
+            # Right after the emulator starts this can take many seconds.
+            self.device.shell(["input", "text", text.replace(" ", "%s")], timeout=25)
             return True
         except Exception as exc:
             print(f"Failed to type text through ADB: {exc}")
@@ -529,15 +552,22 @@ class WindowController:
         self.touch_up(int(end_x), int(end_y), pointer_id=self.PID_ATTACK)
 
     def close(self):
+        """Safe to call more than once, and on a controller that did not finish connecting."""
+        if self.closed:
+            return
+        self.closed = True
+        atexit.unregister(self.close)
         if self.match_logger is not None:
             self.match_logger.shutdown()
-        try:
-            self.debug_view.close()
-        except Exception as exc:
-            print(f"Debug view close failed: {exc}")
-        if self.fast_capture:
+        if getattr(self, "debug_view", None):
+            try:
+                self.debug_view.close()
+            except Exception as exc:
+                print(f"Debug view close failed: {exc}")
+        if getattr(self, "fast_capture", None):
             self.fast_capture.stop()
-        self.stop_scrcpy_with_timeout()
+        if getattr(self, "scrcpy_client", None):
+            self.stop_scrcpy_with_timeout()
 
     def stop_scrcpy_with_timeout(self, timeout=2.0):
         def stop_client():

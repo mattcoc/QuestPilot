@@ -14,6 +14,8 @@ from questpilot.utils import load_toml_as_dict
 
 POLL_SECONDS = 25
 RETRY_SECONDS = 10
+# Commands sent while QuestPilot was closed are not carried out when it opens, unless they are this recent.
+OLD_COMMAND_SECONDS = 300
 COMMANDS = {**COMMANDS, "screen": "Same as /screenshot"}
 
 
@@ -131,8 +133,11 @@ class TelegramBot:
             set_telegram(token, self.call)
         updates = self.call(token, "getUpdates", timeout=POLL_SECONDS + 10, json={
             "offset": self.offset, "timeout": POLL_SECONDS, "allowed_updates": ["message", "callback_query"]})
+        starting = self.offset is None
         for update in updates:
             self.offset = update["update_id"] + 1
+            if starting and time.time() - (update.get("message") or {}).get("date", time.time()) > OLD_COMMAND_SECONDS:
+                continue
             if "callback_query" in update:
                 self.handle_button(token, chat_id, update["callback_query"])
             else:

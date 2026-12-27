@@ -86,7 +86,7 @@ python setup.py install
 python main.py
 ```
 
-On NVIDIA, the setup can also use CUDA. To update, run `git pull`. `tools/build.py` builds the Windows program.
+On NVIDIA, the setup can also use CUDA. To update, run `git pull`. `tools/build.py` builds the Windows program. After the setup, `QuestPilot.vbs` opens it without a console.
 
 ## Usage
 

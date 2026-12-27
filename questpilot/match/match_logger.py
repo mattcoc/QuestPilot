@@ -7,6 +7,7 @@ a background thread. Timestamps use time.perf_counter() unless explicitly named 
 import atexit
 import gzip
 import json
+import os
 import queue
 import secrets
 import threading
@@ -19,6 +20,8 @@ LOG_VERSION = 1
 # Frames in a non-match state before the recording is closed; the state checker can lag a little.
 END_AFTER_NON_MATCH_FRAMES = 3
 FLUSH_INTERVAL_S = 2.0
+# No new recording once the folder holds this much (debug_settings match_logs_max_gb, 0 = no limit). Nothing is deleted.
+MAX_FOLDER_GB = 5.0
 
 
 def _json_default(value):
@@ -62,6 +65,9 @@ class MatchLogger:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
             instance = "".join(c for c in str(self.instance_id or "default") if c.isalnum() or c in "-_") or "default"
             folder = resolve_project_path("match_logs", instance)
+            if self.is_full(folder):
+                self.enabled = False
+                return
             brawler = "".join(c for c in str(header.get("brawler") or "unknown") if c.isalnum())
             path = folder / f"{stamp}_{secrets.token_hex(8)}_{brawler}.jsonl.gz"
             self.active = True
@@ -71,6 +77,18 @@ class MatchLogger:
             self._queue.put(("open", path))
             self.log("header", **header)
             print(f"Match logging to {path}")
+
+    @staticmethod
+    def is_full(folder):
+        try:
+            limit = float(load_toml_as_dict("cfg/debug_settings.toml").get("match_logs_max_gb", MAX_FOLDER_GB))
+            size = sum(entry.stat().st_size for entry in os.scandir(folder)) / 1e9
+        except (OSError, TypeError, ValueError):
+            return False
+        if limit <= 0 or size < limit:
+            return False
+        print(f"Match logging stopped: {folder} holds {size:.1f} GB. Delete old recordings or raise match_logs_max_gb.")
+        return True
 
     def stop(self, reason, state=None):
         with self._lock:
@@ -88,6 +106,7 @@ class MatchLogger:
             self._closed = True
             self.stop("shutdown")
             self._queue.put(("exit", None))
+        atexit.unregister(self.shutdown)
         self._thread.join(timeout=3.0)
 
     def observe_state(self, state):

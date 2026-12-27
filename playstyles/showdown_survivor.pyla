@@ -1,4 +1,12 @@
 {"name": "Showdown Survivor", "description": "Follow teammates or try to get closer to the center when no enemies and avoids showdown gas", "brawlers": ["all"], "gamemodes": ["trio showdown"], "author": "Official", "date": "2026-07-04"}
+def first_free(options):
+    """The first way without a wall, then any other free way, or the wanted one when all are blocked."""
+    others = [(0, -JOYSTICK_RADIUS), (-JOYSTICK_RADIUS, 0), (0, JOYSTICK_RADIUS), (JOYSTICK_RADIUS, 0)]
+    for move in options + others:
+        if (move[0] or move[1]) and not is_path_blocked(player_data, move, walls):
+            return move
+    return options[0]
+
 def no_enemy_movement():
     player_pos = get_entity_pos(player_data)
     closest_teammate_coords, dist = find_closest_teammate(teammate_data, player_pos, walls)
@@ -14,8 +22,8 @@ def no_enemy_movement():
 
         # If close to center, randomly offset the TARGET coordinate instead
         if dist_to_center < TILE_SIZE * 2:
-            center_x += random.randint(-TILE_SIZE, TILE_SIZE)
-            center_y += random.randint(-TILE_SIZE, TILE_SIZE)
+            center_x += random.uniform(-TILE_SIZE, TILE_SIZE)
+            center_y += random.uniform(-TILE_SIZE, TILE_SIZE)
             dx = center_x - player_pos[0]
             dy = center_y - player_pos[1]
             dist_to_center = math.hypot(dx, dy)
@@ -27,10 +35,7 @@ def no_enemy_movement():
 
         movement_options = [(direction_x, direction_y), (direction_x, 0), (0, direction_y)]
 
-        for move in movement_options:
-            if not is_path_blocked(player_data, move, walls):
-                return move
-        return movement_options[0]
+        return first_free(movement_options)
     if dist < TILE_SIZE:
         alternative_moves = [
             (0, -JOYSTICK_RADIUS), (-JOYSTICK_RADIUS, 0),
@@ -44,11 +49,7 @@ def no_enemy_movement():
     direction_x, direction_y = dx, dy
     movement_options = [(direction_x, direction_y), (direction_x, 0), (0, direction_y)]
 
-    for move in movement_options:
-        if not is_path_blocked(player_data, move, walls):
-            return move
-    else:
-        return movement_options[0]
+    return first_free(movement_options)
 
 def avoid_poison_gas():
     opposite_direction = {"up": JOYSTICK_RADIUS, "down": -JOYSTICK_RADIUS, "left": JOYSTICK_RADIUS, "right": -JOYSTICK_RADIUS}
@@ -65,7 +66,7 @@ def avoid_poison_gas():
         else:
             x = opposite_direction["right"]
 
-    return (x, y) if x != 0 or y != 0 else None
+    return first_free([(x, y), (x, 0), (0, y)]) if x != 0 or y != 0 else None
 
 brawler_info = brawlers_info.get(brawler)
 if not brawler_info:
