@@ -8,7 +8,7 @@ from PIL import Image
 from questpilot.chat.bot_profile import set_telegram
 from questpilot.chat import commands as remote
 from questpilot.goals.coach import apply_suggestion, report
-from questpilot.chat.messages import COMMANDS, Message, brawlers_message, coach_buttons, coach_message, help_message, quests_message, status_message
+from questpilot.chat.messages import COMMANDS, Message, brawlers_message, coach_buttons, coach_message, help_message, mode_buttons, quests_message, status_message
 from questpilot.goals.quests import load_snapshot, quests_wanted
 from questpilot.utils import load_toml_as_dict
 
@@ -41,8 +41,16 @@ class TelegramBot:
 
     def show_coach(self, token, chat_id, message_id=None):
         current = report()
-        payload = {"chat_id": chat_id, "text": coach_message(current).telegram(), "parse_mode": "HTML", "reply_markup": {"inline_keyboard": [
-            [{"text": text, "callback_data": f"coach:{int(on)}:{key}"}] for text, key, on in coach_buttons(current)]}}
+        self.show(token, chat_id, coach_message(current), [
+            [{"text": text, "callback_data": f"coach:{int(on)}:{key}"}] for text, key, on in coach_buttons(current)], message_id)
+
+    def show_modes(self, token, chat_id, text="", message_id=None):
+        message = remote.run(self.bot, "mode", text)
+        buttons = [{"text": label, "callback_data": f"mode:{choice}"} for label, choice in mode_buttons(remote.modes(self.bot))]
+        self.show(token, chat_id, message, [buttons[:2], *(buttons[i:i + 2] for i in range(2, len(buttons), 2))], message_id)
+
+    def show(self, token, chat_id, message, buttons, message_id=None):
+        payload = {"chat_id": chat_id, "text": message.telegram(), "parse_mode": "HTML", "reply_markup": {"inline_keyboard": buttons}}
         if message_id is None:
             self.call(token, "sendMessage", json=payload)
             return
@@ -57,6 +65,10 @@ class TelegramBot:
         if str(message.get("chat", {}).get("id")) != chat_id:
             return
         action, _, rest = str(query.get("data", "")).partition(":")
+        if action == "mode":
+            self.call(token, "answerCallbackQuery", json={"callback_query_id": query["id"]})
+            self.show_modes(token, chat_id, rest, message.get("message_id"))
+            return
         on, _, key = rest.partition(":")
         if action != "coach":
             return
@@ -91,6 +103,8 @@ class TelegramBot:
             self.send_screenshot(token, chat_id)
         elif command == "coach":
             self.show_coach(token, chat_id)
+        elif command == "mode":
+            self.show_modes(token, chat_id, text.partition(" ")[2])
         elif command in remote.ACTIONS:
             self.send(token, chat_id, remote.run(self.bot, command, text.partition(" ")[2]))
         else:

@@ -8,7 +8,8 @@ from PIL import Image
 from questpilot.chat.bot_profile import set_discord
 from questpilot.chat import commands as remote
 from questpilot.goals.coach import apply_suggestion, report
-from questpilot.chat.messages import COMMANDS, STATES, brawlers_message, coach_buttons, coach_message, help_message, quests_message, status_message
+from questpilot.chat.messages import COMMANDS, STATES, brawlers_message, coach_buttons, coach_message, help_message, mode_label, quests_message, status_message
+from questpilot.goals.game_modes import MODES, NOT_PLAYED, mode_name
 from questpilot.goals.quests import load_snapshot, quests_wanted
 from questpilot.utils import load_toml_as_dict
 from questpilot.device.window_controller import WindowController
@@ -202,6 +203,8 @@ class DiscordBot:
         async def brawlers(interaction):
             await self.reply(interaction, brawlers_message(self.data_service.get_queue_data(), quests_wanted()))
 
+        names = {mode: mode_name(mode) for mode in MODES if mode not in NOT_PLAYED}
+
         async def act(interaction, name, text=""):
             if not await self.require_authorized_user(interaction):
                 return
@@ -226,6 +229,12 @@ class DiscordBot:
         @self.tree.command(name="pushall", description="Add every brawler you own below a goal")
         async def pushall(interaction: discord.Interaction, goal: int = None):
             await act(interaction, "pushall", goal or "")
+
+        @self.tree.command(name="mode", description="Choose the game mode for trophies")
+        @app_commands.describe(choice="Leave it empty to see the current one")
+        @app_commands.choices(choice=[app_commands.Choice(name=mode_label(value, names), value=value) for value in ("auto", "lobby", *names)])
+        async def mode(interaction: discord.Interaction, choice: str = ""):
+            await act(interaction, "mode", choice)
 
         @self.tree.command(name="history", description=COMMANDS["history"])
         async def history(interaction: discord.Interaction):

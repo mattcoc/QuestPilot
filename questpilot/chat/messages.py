@@ -25,6 +25,7 @@ COMMANDS = {
     "remove": "Take a brawler off the list",
     "sort": "Fewest trophies first, or with high: most first",
     "pushall": "Add every brawler you own below a goal, like: 500",
+    "mode": "Game mode for trophies: auto, lobby or a mode, like: brawl ball",
     "start": "Start, or go on after a pause",
     "pause": "Finish the match, then wait in the lobby",
     "stop": "Stop the bot",
@@ -247,6 +248,32 @@ def brawlers_message(queue, wanted=True):
                                                               "Add at least one in the interface: the bot plays it until its goal.")
     return Message("Your brawler list").add([f"{i}. {goal_line(item, item['current_value'])}" for i, item in enumerate(queue, 1)]).add(
         "Quests that name a brawler come first. This list is for everything else." if wanted else "The bot moves to the next one when a goal is reached.")
+
+
+def mode_label(choice, names):
+    return {"auto": "Automatic", "lobby": "The one in the lobby"}.get(choice) or names[choice]
+
+
+def modes_message(report, quests, changed=False):
+    names, choice, opened = report["names"], report["choice"], report["open"]
+    message = Message(f"Mode for trophies: {mode_label(choice, names)}")
+    if choice == "auto":
+        message.add("The bot picks the mode that suits the brawler, from public win rates and its own results.")
+        message.add(", ".join(names[mode] for mode in report["best"]), "Best for the brawler in play")
+    elif choice == "lobby":
+        message.add("The bot stays in the mode you select in the game.")
+    elif opened and choice not in opened:
+        message.add(f"{names[choice]} was not open at the last look. Until it opens, the bot plays the mode in the lobby.")
+    message.add(", ".join(names[mode] for mode in opened) or "Not read yet: the bot opens the menu at the first match for trophies.", "Open at the last look")
+    message.add("Quests come first and choose their own mode." if quests else "")
+    return message.add("It counts from the next lobby." if changed else "")
+
+
+def mode_buttons(report):
+    """[(text, choice)]: automatic, the lobby and the open modes, or all of them when the menu was not read yet."""
+    names = report["names"]
+    choices = ["auto", "lobby", *dict.fromkeys([*(report["open"] or names), *([report["choice"]] if report["choice"] in names else [])])]
+    return [(("✓ " if choice == report["choice"] else "") + mode_label(choice, names), choice) for choice in choices]
 
 
 RESULTS = {"victory": "Won", "defeat": "Lost", "draw": "Draw"}

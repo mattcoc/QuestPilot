@@ -16,6 +16,7 @@ from packaging import version
 from werkzeug.utils import secure_filename
 
 from questpilot.goals.brawl_api import player_brawlers
+from questpilot.goals.game_modes import parse_choice
 from questpilot.utils import (
     api_base_url,
     clean_queue,
@@ -85,6 +86,7 @@ class WebDataService:
         "do_quests": ("bool_str", False),
         "trophies_after_quests": ("bool_str", True),
         "change_mode": ("bool_str", True),
+        "trophy_mode": ("trophy_mode", "lobby"),
         "quest_check_every": ("int", 3),
         "coach_tuning": ("bool_str", True),
         "online_stats": ("bool_str", True),
@@ -166,6 +168,8 @@ class WebDataService:
         if value_type == "auto_int":
             value_str = str(value).strip()
             return value_str if value_str.lower() == "auto" else int(value_str)
+        if value_type == "trophy_mode":
+            return parse_choice(value) or "lobby"
         if value_type == "play_order":
             value_str = str(value or "").strip().lower()
             return value_str if value_str in self.PLAY_ORDER_VALUES else "in_order"

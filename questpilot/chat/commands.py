@@ -1,6 +1,8 @@
 """The commands of the Telegram and Discord bots that change the brawler list or run the bot. bot is the DiscordBot, which holds both services."""
-from questpilot.chat.messages import GOALS, STATES, Message, brawlers_message, history_message
+from questpilot.chat.messages import GOALS, STATES, Message, brawlers_message, history_message, modes_message
+from questpilot.goals import game_modes
 from questpilot.goals.quests import quests_wanted
+from questpilot.utils import normalize_brawler_filename
 
 UNITS = {"trophies": "trophies", "trophy": "trophies", "wins": "wins", "win": "wins", "streak": "win_streak"}
 MAX_GOAL = 100_000
@@ -56,6 +58,21 @@ def pushall(bot, args):
     return listed(bot, f"{result['added']} brawlers added.", result["items"])
 
 
+def modes(bot):
+    queue = bot.data_service.get_queue_data()
+    return game_modes.report(normalize_brawler_filename(queue[0]["brawler"]) if queue else None)
+
+
+def mode(bot, args):
+    if args:
+        choice = game_modes.parse_choice(" ".join(args))
+        if not choice:
+            raise ValueError("Write auto, lobby or a mode the bot plays, like: /mode brawl ball")
+        bot.data_service.update_settings("bot", {"trophy_mode": choice})
+    running = bot.runtime_manager.get_status()["is_running"]
+    return modes_message(modes(bot), quests_wanted(), running and bool(args))
+
+
 def history(bot, args):
     return history_message(bot.data_service.get_match_history_payload()["items"])
 
@@ -88,7 +105,7 @@ def stop(bot, args):
     return Message("QuestPilot is stopping").add("It finishes the match first." if state == "running" else "")
 
 
-ACTIONS = {"add": add, "remove": remove, "sort": sort, "pushall": pushall, "history": history, "start": start, "pause": pause, "stop": stop}
+ACTIONS = {"add": add, "remove": remove, "sort": sort, "pushall": pushall, "mode": mode, "history": history, "start": start, "pause": pause, "stop": stop}
 
 
 def run(bot, name, text=""):

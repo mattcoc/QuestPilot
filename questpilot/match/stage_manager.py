@@ -6,6 +6,7 @@ from questpilot.goals.coach import Coach, read_card
 from questpilot.goals.objectives import focus_of
 from questpilot.goals import queue_edits
 from questpilot.chat.messages import MILESTONE
+from questpilot.goals import game_modes
 from questpilot.goals.game_modes import NOT_PLAYED
 from questpilot.goals.quests import QuestManager, changes_mode, lobby_mode, lobby_trophies, stop_after_quests
 from questpilot.match.state_finder import get_state, is_underdog
@@ -293,9 +294,14 @@ class StageManager:
         return False
 
     def keep_mode(self):
-        """Go back to the known game mode when the game left one the bot does not play. True when the lobby changed."""
+        """Before a match for trophies: go to the mode chosen for them or, if that is the one in the lobby, back to it when the
+        game moved to one the bot does not play. True when the lobby has to be looked at again."""
         quests = self.quests
-        if quests.active or not quests.ocr or not changes_mode():
+        if quests.active or not quests.ocr:
+            return False
+        if game_modes.trophy_mode() != game_modes.LOBBY:
+            return quests.modes.play_trophies(normalize_brawler_filename(self.brawlers_pick_data[0]["brawler"]), self._sleep_interruptible)
+        if not changes_mode():
             return False
         mode = quests.lobby_mode
         if mode and mode not in NOT_PLAYED:
@@ -618,6 +624,7 @@ class StageManager:
                     print("Underdog detected for this match.")
                 self.Trophy_observer.add_trophies(parsed_result, current_brawler, self.playstyle_info, underdog, power_level)
                 self.Trophy_observer.add_win(parsed_result)
+                game_modes.record(self.quests.lobby_mode, normalize_brawler_filename(current_brawler), parsed_result.result.value)
                 self.quests.matches += 1
                 play_again = self.play_again_on_win and not self.quests.due()
                 self.time_since_last_stat_change = time.time()

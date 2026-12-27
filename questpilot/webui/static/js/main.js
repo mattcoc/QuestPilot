@@ -51,9 +51,9 @@ export function refresh() {
 
 export async function poll() {
     const before = store.runtime.state;
-    const [runtime, quest, past, queue, update] = await Promise.all([
-        get("/api/runtime/status"), get("/api/quests"), get("/api/history"), get("/api/queue"), get("/api/update")]);
-    Object.assign(store, { runtime: runtime.runtime, quests: quest.snapshot, history: past, queue: queue.items, offline: false });
+    const [runtime, quest, past, queue, update, modes] = await Promise.all([
+        get("/api/runtime/status"), get("/api/quests"), get("/api/history"), get("/api/queue"), get("/api/update"), get("/api/modes")]);
+    Object.assign(store, { runtime: runtime.runtime, quests: quest.snapshot, history: past, queue: queue.items, modes: modes.modes, offline: false });
     if (store.runtime.state === "error" && before !== "error") toast(store.runtime.last_error || "Stopped by an error");
     showUpdate(update.update);
     refresh();
@@ -84,6 +84,7 @@ async function start() {
         const data = await get("/api/bootstrap");
         Object.assign(store, { runtime: data.runtime, queue: data.queue, history: data.history, settings: data.settings, playstyles: data.playstyles, brawlers: data.brawlers });
         store.quests = (await get("/api/quests")).snapshot;
+        store.modes = (await get("/api/modes")).modes;
         const upstream = `<a href="https://github.com/PylaAI/PylaAI" target="_blank" rel="noreferrer">PylaAI ${data.app.version}</a>`;
         const license = '<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noreferrer">CC BY-NC 4.0</a>';
         setHTML($("#credits"), t("QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.", { upstream, license }));

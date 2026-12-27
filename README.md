@@ -19,6 +19,7 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 - When no quest is left, goes on with your list for trophies and looks for new quests every hour, or stops: you choose on the main page.
 
 **Trophies only**
+- Picks the game mode by itself, the open one that suits the brawler best, from public win rates and its own results in each mode. You can also choose a mode from the menu on the main page, or with `/mode`: until it opens, the bot stays in the one it is in.
 - Choose **Trophies** instead of **Quests** on the main page, even during a match: the bot leaves the quests alone and plays your list, each brawler until its goal: trophies, wins or wins in a row.
 - Gives a brawler its own play style, if you choose one, and takes changes to the list while it plays.
 - Reads the trophies of the selected brawler in the lobby. With your own key for the official Brawl Stars API it can also fill the list with every brawler below a goal.
@@ -89,7 +90,7 @@ On NVIDIA, the setup can also use CUDA. To update, run `git pull`. `tools/build.
 
 ## Usage
 
-1. Open Brawl Stars and stay in the lobby. The bot changes game mode for the quests; for trophies it plays the mode you selected.
+1. Open Brawl Stars and stay in the lobby. The bot changes game mode for the quests; for trophies it picks the mode too, or plays the one you choose on the main page.
 2. Open `QuestPilot.exe`.
 3. In **Settings > Emulator**, find your emulator port.
 4. In **Brawlers**, add at least one brawler. It is used when no quest asks for a specific one.
@@ -113,6 +114,7 @@ Both are optional. Add your own bot token in **Settings > Notifications**. The f
 | `/screenshot` | ✓ | ✓ | The game right now |
 | `/brawlers` | ✓ | ✓ | Your brawler list and its goals |
 | `/add`, `/remove`, `/sort`, `/pushall` | ✓ | ✓ | Change the list, like `/add shelly 750` or `/add shelly 5 streak`. While the bot plays, it counts from the next lobby |
+| `/mode` | ✓ | ✓ | Game mode for trophies: buttons on Telegram, a list on Discord, or text like `/mode brawl ball` and `/mode auto` |
 | `/history` | ✓ | ✓ | The last matches |
 | `/start`, `/pause`, `/stop` | ✓ | ✓ | Control the bot |
 | `/restart_brawl_stars` | | ✓ | Close and reopen the game |

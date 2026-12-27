@@ -59,6 +59,25 @@ function goalList(store) {
         <p class="lead">${t("The bot stops when every goal is reached.")}</p>`;
 }
 
+function modePicker({ modes, queue, runtime }) {
+    if (!modes) return "";
+    const { choice, open, best, names, playing } = modes;
+    const option = (value, label) => `<option value="${value}" ${value === choice ? "selected" : ""}>${label}</option>`;
+    const options = (keys) => keys.map((key) => option(key, names[key])).join("");
+    const closed = Object.keys(names).filter((key) => !open.includes(key));
+    const labels = best.map((key) => names[key]);
+    const hint = choice === "auto"
+        ? labels.length && queue.length ? t("For {name}, best first: {modes}.", { name: title(queue[0].brawler), modes: labels.join(", ") }) : t("Picks the mode that suits the brawler.")
+        : choice === "lobby" ? t("Stays in the mode you select in the game.")
+        : !open.length || open.includes(choice) || playing === choice ? ""
+        : runtime.is_running && names[playing] ? t("{mode} is not open: playing {other} until it is.", { mode: names[choice], other: names[playing] })
+        : t("{mode} is not open: the bot plays the mode in the lobby until it is.", { mode: names[choice] });
+    return `<div class="mode"><label for="mode">${t("Mode for trophies")}</label>
+        <select id="mode">${option("auto", t("Automatic, by brawler"))}${option("lobby", t("The one in the lobby"))}
+            ${open.length ? `<optgroup label="${t("Open now")}">${options(open)}</optgroup><optgroup label="${t("Not open now")}">${options(closed)}</optgroup>` : `<optgroup label="${t("Modes")}">${options(closed)}</optgroup>`}</select>
+        ${hint ? `<p class="muted">${hint}</p>` : ""}</div>`;
+}
+
 function now(store) {
     const { runtime, quests: data, queue, history, settings } = store;
     const on = runtime.is_running;
@@ -75,10 +94,10 @@ function now(store) {
         heading = t("Ready");
         text = doQuests
             ? t(settings.bot.change_mode ? "Open Brawl Stars in the lobby, in English. The bot reads the quests and picks the mode and the brawler for each." : "Open Brawl Stars in the lobby, in English, with the mode you want to play. The bot reads the quests and picks the brawler for each.")
-            : t("Open Brawl Stars in the lobby, in English, with the mode you want to play. The bot plays your list and changes brawler when a goal is reached.");
+            : t(store.modes?.choice === "lobby" ? "Open Brawl Stars in the lobby, in English, with the mode you want to play. The bot plays your list and changes brawler when a goal is reached." : "Open Brawl Stars in the lobby, in English. The bot plays your list and changes brawler when a goal is reached.");
     } else {
         heading = title(name);
-        text = !doQuests ? `${goalText(queue[0])} · ${t("Playing to win")}`
+        text = !doQuests ? `${goalText(queue[0])}${store.modes?.choice !== "lobby" && store.modes?.names[store.modes.playing] ? ` · ${store.modes.names[store.modes.playing]}` : ""} · ${t("Playing to win")}`
             : !readNow ? t("The quests are read at the next lobby.")
             : mine.length ? plural(mine.length, "Working on {n} quest", "Working on {n} quests") + (data.mode ? ` · ${data.mode}` : "") + (FOCUS[data.focus] ? ` · ${t(FOCUS[data.focus])}` : "")
             : t("No quest left to do: playing your list.");
@@ -92,6 +111,7 @@ function now(store) {
         `<button type="button" data-run="${key}" aria-pressed="${active}">${t(label)}</button>`).join("")}</div>
         <div class="now">${queue.length && name ? portrait(name, "big") : ""}<div><h1>${heading}</h1><p class="muted">${text}</p></div></div>
         ${runtime.state === "error" ? `<p class="error">${esc(t(runtime.last_error))}</p>` : ""}
+        ${!doQuests || settings.bot.trophies_after_quests ? modePicker(store) : ""}
         <div class="actions">${buttons}
             ${on ? `<button class="btn" data-run="stop" ${runtime.state === "stopping" ? "disabled" : ""}>${t("Stop")}</button>` : ""}
             ${doQuests ? `<label class="check"><input type="checkbox" id="after" ${settings.bot.trophies_after_quests ? "checked" : ""}><span>${t("After the quests, play for trophies")}</span></label>` : ""}
@@ -175,7 +195,15 @@ export function show(element, store) {
         update(store);
     });
     root.addEventListener("change", (event) => {
-        const { id, checked } = event.target;
+        const { id, checked, value } = event.target;
+        if (id === "mode") {
+            attempt(async () => {
+                store.settings.bot = await put("/api/settings/bot", { trophy_mode: value });
+                toast(store.runtime.is_running ? "It changes at the next lobby, after this match." : "Saved.");
+                await poll();
+            }).then(() => $("#mode", root)?.focus());
+            return;
+        }
         const key = { after: "trophies_after_quests", modes: "change_mode" }[id];
         if (!key) return;
         attempt(async () => {

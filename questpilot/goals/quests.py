@@ -9,7 +9,7 @@ import onnxruntime
 
 from questpilot.goals import coach
 from questpilot.goals import online_stats
-from questpilot.goals.game_modes import MODES, NOT_PLAYED, ModePicker, find_mode, letters
+from questpilot.goals.game_modes import MODES, NOT_PLAYED, ModePicker, find_mode, letters, mode_name
 from questpilot.chat.messages import newly_done
 from questpilot.goals.objectives import fit, focus_of, load_record, pick_focus
 from questpilot.utils import config_bool, load_brawlers_info, load_toml_as_dict, normalize_brawler_filename, resolve_project_path
@@ -24,8 +24,6 @@ SNAPSHOT = "latest_quests.json"
 KINDS = [("PLAYAGAIN", "again"), ("DAMAGE", "damage"), ("ENEMIES", "defeat"), ("TROPHIES", "trophies"), ("HEAL", "heal"),
          ("WIN", "win"), ("PLAY", "play")]
 PLACES = [("RANKED", "ranked"), ("TEAM", "team"), ("FRIEND", "friends"), ("CLUB", "club"), ("MAPMAKER", "map maker")]
-MODE_NAMES = {"HOTZONE": "Hot Zone", "BASKETBRAWL": "Basket Brawl", "BRAWLBALL": "Brawl Ball", "BRAWLARENA": "Brawl Arena",
-              "GEMGRAB": "Gem Grab", "BRAWLHOCKEY": "Brawl Hockey", "VOLLEYBRAWL": "Volley Brawl"}
 
 
 def similarity(a, b):
@@ -34,10 +32,6 @@ def similarity(a, b):
 
 def compact(text):
     return re.sub(r"[^A-Z0-9,]", "", text.upper()).replace("DAMACE", "DAMAGE")
-
-
-def mode_name(mode):
-    return MODE_NAMES.get(mode, mode.title())
 
 
 def match_brawler(text, names):

@@ -16,10 +16,11 @@ from PIL import Image
 from werkzeug.exceptions import HTTPException
 
 from questpilot.chat.discord_bot import DiscordBot
+from questpilot.goals import game_modes
 from questpilot.goals.coach import apply_suggestion, report
 from questpilot.goals.quests import load_snapshot
 from questpilot.chat.telegram_bot import TelegramBot
-from questpilot.utils import get_brawler_icon_path, resolve_within
+from questpilot.utils import get_brawler_icon_path, normalize_brawler_filename, resolve_within
 from .runtime import RuntimeManager
 from .services import WebDataService
 
@@ -50,7 +51,7 @@ class _SuppressAssetsGetting(logging.Filter):
         return not (
             'GET /api/assets' in message
             or (' 200 -' in message or ' 204 -' in message)
-            and ('GET /api/quests' in message or 'GET /api/update' in message or 'GET /api/screenshot' in message or 'GET /api/runtime/logs' in message)
+            and ('GET /api/quests' in message or 'GET /api/update' in message or 'GET /api/modes' in message or 'GET /api/screenshot' in message or 'GET /api/runtime/logs' in message)
         )
 
 class _SupressHistoryPolling(logging.Filter):
@@ -410,6 +411,11 @@ def create_app(pyla_main, start_discord_bot=False):
     @app.get("/api/quests")
     def quests():
         return jsonify({"ok": True, "snapshot": load_snapshot()})
+
+    @app.get("/api/modes")
+    def modes():
+        queue = data_service.get_queue_data()
+        return jsonify({"ok": True, "modes": game_modes.report(normalize_brawler_filename(queue[0]["brawler"]) if queue else None)})
 
     @app.get("/api/coach")
     def coach_report():

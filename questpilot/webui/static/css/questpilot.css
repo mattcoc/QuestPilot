@@ -99,6 +99,10 @@ main { flex: 1; width: 100%; max-width: 1360px; margin: 0 auto; padding: 32px 32
 .now p { max-width: 60ch; }
 .portrait { flex: none; width: 48px; height: 48px; border-radius: 6px; object-fit: cover; background: #525a5e; }
 .portrait.big { width: 104px; height: 104px; }
+.mode { display: grid; gap: 6px; max-width: 420px; }
+.mode label { font: 600 16px var(--sign); }
+.mode select { border-color: #6d7578; background: #17191a; color: var(--on-dark); }
+.mode option, .mode optgroup { background: #17191a; color: var(--on-dark); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .session { display: flex; flex-wrap: wrap; gap: 8px 28px; font: 400 17px var(--sign); font-variant-numeric: tabular-nums; }
 .shot { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--asphalt); color: var(--on-dark-muted); text-align: center; }

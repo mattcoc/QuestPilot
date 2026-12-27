@@ -15,6 +15,7 @@ latest_brawler_data.json
 latest_quests.json
 coach.json
 online_stats.json
+game_modes.json
 *.tmp
 questpilot.log
 cfg/usage_stats.json
