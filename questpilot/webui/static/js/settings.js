@@ -58,6 +58,7 @@ const PAGES = {
         choice("local", "theme", "Theme", "", [["auto", "Same as Windows"], ["light", "Light"], ["dark", "Dark"]]),
         choice("general", "interface_mode", "Open in", "Needs a full restart. With no window, the interface stays reachable at its address.", [["desktop", "Its own window"], ["browser", "The browser"], ["headless", "No window"]]),
         toggle("general", "auto_load_queue_on_startup", "Remember the brawler list", "Loads the last list when QuestPilot opens."),
+        toggle("general", "check_updates", "Look for new versions", "Every six hours, on the QuestPilot page on GitHub. Nothing is installed until you choose to."),
         toggle("general", "usage_stats", "Anonymous user count", "Once a day sends a random install ID and the version to the PylaAI project. No player tag, account or token."),
     ]]]],
     advanced: ["Advanced", [["Detection", [

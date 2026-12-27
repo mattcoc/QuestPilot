@@ -4,9 +4,7 @@ import subprocess
 import os
 import shutil
 import glob
-import hashlib
 import importlib
-import urllib.request
 
 # --- LOOP-PROOF BOOTSTRAP ---
 
@@ -28,6 +26,9 @@ if any(cmd in sys.argv for cmd in ["install", "develop"]):
     bootstrap()
 
 from setuptools import setup
+
+from questpilot import __version__
+from questpilot.ball_model import download_ball_model
 
 def get_requirement_name(req):
     req = req.strip()
@@ -76,26 +77,6 @@ def get_gpu_info():
     except:
         return "other", 0.0
 
-# The ball detector is published by its author in another repository, so it is downloaded from there.
-BALL_MODEL = "models/gamemodeElements.onnx"
-BALL_MODEL_URL = ("https://raw.githubusercontent.com/AngelFireLA/BrawlStarsBotMaking/4adcb5f0e043e8376d55e993c620e12820565229/"
-                  "models/gamemode%20elements%20detection/.onnx/PylaGamemodeElementsDetectorV1.onnx")
-BALL_MODEL_SHA256 = "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47"
-
-def download_ball_model():
-    if os.path.exists(BALL_MODEL):
-        return
-    print("\nDownloading the ball detection model...")
-    try:
-        with urllib.request.urlopen(BALL_MODEL_URL, timeout=60) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != BALL_MODEL_SHA256:
-            raise ValueError("the file is not the expected one")
-        with open(BALL_MODEL, "wb") as file:
-            file.write(data)
-    except (OSError, ValueError) as e:
-        print(f"Ball model not downloaded ({e}). QuestPilot works without it, but does not play the ball in Brawl Ball.")
-
 def cuda_works():
     """Whether a model really runs on CUDA: onnxruntime-gpu installs fine even without the CUDA libraries it needs."""
     check = ("import onnxruntime as o; s = o.InferenceSession('models/tileDetector.onnx', providers=['CUDAExecutionProvider']); "
@@ -132,7 +113,7 @@ install_requires = [
 
 setup(
     name="QuestPilot",
-    version="1.1.1",
+    version=__version__,
     packages=[],
     install_requires=install_requires,
 )

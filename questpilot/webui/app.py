@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from questpilot import usage_stats
+from questpilot import updater, usage_stats
 from datetime import date
 import hmac
 from io import BytesIO
 import logging
 import mimetypes
+from pathlib import Path
 import secrets
 import threading
 from urllib.parse import urlsplit
@@ -18,7 +19,7 @@ from questpilot.chat.discord_bot import DiscordBot
 from questpilot.goals.coach import apply_suggestion, report
 from questpilot.goals.quests import load_snapshot
 from questpilot.chat.telegram_bot import TelegramBot
-from questpilot.utils import get_brawler_icon_path, resolve_project_path, resolve_within
+from questpilot.utils import get_brawler_icon_path, resolve_within
 from .runtime import RuntimeManager
 from .services import WebDataService
 
@@ -49,7 +50,7 @@ class _SuppressAssetsGetting(logging.Filter):
         return not (
             'GET /api/assets' in message
             or (' 200 -' in message or ' 204 -' in message)
-            and ('GET /api/quests' in message or 'GET /api/screenshot' in message or 'GET /api/runtime/logs' in message)
+            and ('GET /api/quests' in message or 'GET /api/update' in message or 'GET /api/screenshot' in message or 'GET /api/runtime/logs' in message)
         )
 
 class _SupressHistoryPolling(logging.Filter):
@@ -101,8 +102,8 @@ def _start_discord_bot_thread(app: Flask):
 def create_app(pyla_main, start_discord_bot=False):
     app = Flask(
         __name__,
-        template_folder=str(resolve_project_path("questpilot", "webui", "templates")),
-        static_folder=str(resolve_project_path("questpilot", "webui", "static")),
+        template_folder=str(Path(__file__).parent / "templates"),
+        static_folder=str(Path(__file__).parent / "static"),
     )
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
     app.config["UI_API_TOKEN"] = secrets.token_urlsafe(32)
@@ -118,6 +119,7 @@ def create_app(pyla_main, start_discord_bot=False):
     app.config["discord_bot_lock"] = threading.Lock()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
     _configure_request_logging()
+    updater.watch(lambda: data_service.get_settings_payload("general")["check_updates"])
 
     def _parsed_request_host():
         try:
@@ -189,6 +191,15 @@ def create_app(pyla_main, start_discord_bot=False):
     @app.get("/api/bootstrap")
     def bootstrap():
         return jsonify(data_service.get_bootstrap_payload())
+
+    @app.get("/api/update")
+    def update_state():
+        return jsonify({"ok": True, "update": updater.state()})
+
+    @app.post("/api/update/install")
+    def install_update():
+        updater.install(lambda: runtime_manager.get_status()["is_running"])
+        return jsonify({"ok": True, "update": updater.state()})
 
     @app.post("/api/announcements/seen")
     def announcement_seen():

@@ -53,13 +53,28 @@ It skips quests for Duels, for Ranked, for teams or friends, and those that need
 
 ## Requirements
 
-- Windows
-- [Python 3.11](https://www.python.org/downloads/release/python-3119/)
+- Windows 10 or 11, 64-bit
 - An Android emulator with ADB enabled. It has been tested on MuMuPlayer at 1600x900, where an experimental setting reads the picture about 30 ms earlier.
 - Brawl Stars **in English**
-- A GPU is recommended: CUDA on NVIDIA, DirectML on AMD and Intel. It falls back to the CPU.
+- A GPU is recommended. The program uses DirectML, which runs on NVIDIA, AMD and Intel, and falls back to the CPU.
 
 ## Installation
+
+1. Download `QuestPilot-<version>-windows.zip` from the [latest release](https://github.com/mattcoc/QuestPilot/releases/latest). You do not need Python.
+2. Extract it to a folder you can write to, such as Documents, not Program Files.
+3. Open `QuestPilot.exe`. The program is not signed, so Windows may show a warning the first time.
+
+The first start downloads the ball detection model from [its author's repository](https://github.com/AngelFireLA/BrawlStarsBotMaking).
+
+### Updates
+
+QuestPilot looks for a new release on GitHub when it starts and every six hours, and shows it at the top of the window. Nothing is installed until you press **Update**: it then downloads the release, checks it and opens again. Your settings, brawler list, history and results stay. If you edited a play style that came with QuestPilot, your version is kept next to the new one with "(yours)" in its name.
+
+You can turn the check off in the settings. If an update cannot be completed, the previous version comes back and `update.log` says why.
+
+### From the source
+
+With [Python 3.11](https://www.python.org/downloads/release/python-3119/):
 
 ```sh
 git clone https://github.com/mattcoc/QuestPilot.git
@@ -67,27 +82,23 @@ cd QuestPilot
 python -m venv .venv
 .venv\Scripts\activate
 python setup.py install
+python main.py
 ```
 
-The setup also downloads the ball detection model from [its author's repository](https://github.com/AngelFireLA/BrawlStarsBotMaking).
+On NVIDIA, the setup can also use CUDA. To update, run `git pull`. `tools/build.py` builds the Windows program.
 
 ## Usage
 
 1. Open Brawl Stars and stay in the lobby. The bot changes game mode for the quests; for trophies it plays the mode you selected.
-2. Start QuestPilot:
-
-   ```sh
-   python main.py
-   ```
-
+2. Open `QuestPilot.exe`.
 3. In **Settings > Emulator**, find your emulator port.
 4. In **Brawlers**, add at least one brawler. It is used when no quest asks for a specific one.
 5. Choose **Quests** or **Trophies** on the main page and press **Start**.
 
 | Flag | Effect |
 | --- | --- |
-| *(none)* | Console visible, interface in the QuestPilot window |
-| `--no-console` | Hides the console; output goes to `questpilot.log`. Ignored when started from an existing terminal. |
+| *(none)* | Interface in the QuestPilot window. The program writes its output to `questpilot.log`; from the source, the console stays visible |
+| `--no-console` | From the source, hides the console and writes to `questpilot.log`. Ignored when started from an existing terminal |
 | `--no-webapp` | Opens the interface in the default browser |
 
 ## Telegram and Discord
@@ -115,6 +126,7 @@ Telegram answers only the chat you configured. On Discord, set your user ID too:
 
 Matches, statistics and settings stay on your computer. QuestPilot connects to:
 
+- **GitHub**: looks for new versions, which you can turn off in the settings, and downloads the ball model and the updates you install.
 - **PylaAI**: version check, announcements, brawler data and an anonymous daily user count, which you can turn off in the settings.
 - **BrawlPick** and **BrawlAPI**: public win rates, attack ratings and shot speeds, read once a week. This can be turned off too.
 - **Brawl Stars API**: only if you add your player tag and API key, and only when you press the buttons on the Brawlers page or send `/pushall`.

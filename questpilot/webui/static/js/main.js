@@ -1,4 +1,4 @@
-import { get } from "./api.js";
+import { get, post } from "./api.js";
 import { t } from "./i18n.js";
 import { $, dialog, esc, setHTML, toast } from "./ui.js";
 import * as quests from "./quests.js";
@@ -13,6 +13,16 @@ const LABELS = { quests: "Quests", brawlers: "Brawlers", coach: "Coach", history
 const STATES = { running: "Running", pausing: "Pausing after this match", paused: "Paused", stopping: "Stopping", error: "Stopped by an error", idle: "Stopped" };
 export const store = {};
 let current;
+
+function showUpdate({ latest, notes, status, progress, error, installable }) {
+    const bar = $("#update");
+    bar.hidden = !latest;
+    if (!latest) return;
+    const text = { downloading: t("Downloading QuestPilot {version}: {n}%", { version: latest, n: progress }), installing: t("Installing QuestPilot {version}. It opens again by itself.", { version: latest }), error: t(error) }[status]
+        || t("QuestPilot {version} is available.", { version: latest });
+    const idle = status === "idle" || status === "error";
+    setHTML(bar, `<span>${esc(text)}</span>${idle ? `<a href="${esc(notes)}" target="_blank" rel="noreferrer">${t("What's new")}</a>${installable ? `<button class="btn small" data-update>${t(status === "error" ? "Try again" : "Update")}</button>` : ""}` : ""}`);
+}
 
 function route() {
     const name = location.hash.slice(1).split("/")[0];
@@ -41,10 +51,11 @@ export function refresh() {
 
 export async function poll() {
     const before = store.runtime.state;
-    const [runtime, quest, past, queue] = await Promise.all([
-        get("/api/runtime/status"), get("/api/quests"), get("/api/history"), get("/api/queue")]);
+    const [runtime, quest, past, queue, update] = await Promise.all([
+        get("/api/runtime/status"), get("/api/quests"), get("/api/history"), get("/api/queue"), get("/api/update")]);
     Object.assign(store, { runtime: runtime.runtime, quests: quest.snapshot, history: past, queue: queue.items, offline: false });
     if (store.runtime.state === "error" && before !== "error") toast(store.runtime.last_error || "Stopped by an error");
+    showUpdate(update.update);
     refresh();
 }
 
@@ -59,7 +70,6 @@ async function loop() {
 }
 
 async function askStats() {
-    const { post } = await import("./api.js");
     dialog(t("Anonymous user count"), `
         <p class="lead">${t("Once a day this sends a random install ID and the version to the PylaAI project, which QuestPilot is based on, so it can count its users. No player tag, account or token is sent.")}</p>
         <div class="actions"><button class="btn" data-stats="no" data-close>${t("Don't send")}</button><button class="btn" data-stats="yes" data-close>${t("Send")}</button></div>`,
@@ -77,6 +87,14 @@ async function start() {
         const upstream = `<a href="https://github.com/PylaAI/PylaAI" target="_blank" rel="noreferrer">PylaAI ${data.app.version}</a>`;
         const license = '<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noreferrer">CC BY-NC 4.0</a>';
         setHTML($("#credits"), t("QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.", { upstream, license }));
+        $("#update").addEventListener("click", async (event) => {
+            if (!event.target.closest("[data-update]")) return;
+            try {
+                showUpdate((await post("/api/update/install")).update);
+            } catch (error) {
+                toast(error.message);
+            }
+        });
         addEventListener("hashchange", () => { route(); refresh(); });
         route();
         refresh();

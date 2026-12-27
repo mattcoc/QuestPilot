@@ -171,6 +171,9 @@ export const IT = {
     "QuestPilot is not running.": "Il bot non è in esecuzione.", "QuestPilot stopped with an error.": "Il bot si è fermato per un errore.", "Failed to fetch": "QuestPilot non risponde. Controlla che sia aperto.",
     "Queue file is empty.": "Il file è vuoto.", "Queue file must contain a JSON list of brawlers.": "Il file deve contenere una lista di brawler in formato JSON.", "No playstyle file uploaded.": "Nessun file scelto.", "Missing playstyle metadata header.": "Al file manca la prima riga con i dati dello stile di gioco.",
     "Enter the old installation folder.": "Scrivi la cartella della vecchia installazione.", "The import path must be a folder.": "Il percorso deve essere una cartella.", "No cfg folder found in that folder or its immediate subfolders.": "In quella cartella non c'è nessuna cartella cfg.", "An ADB scan is already running.": "C'è già una ricerca in corso.",
+    "QuestPilot {version} is available.": "È disponibile QuestPilot {version}.", "Downloading QuestPilot {version}: {n}%": "Scarico QuestPilot {version}: {n}%", "Installing QuestPilot {version}. It opens again by itself.": "Installo QuestPilot {version}. Si riapre da solo.",
+    "What's new": "Novità", "Update": "Aggiorna", "Try again": "Riprova", "Stop the bot before updating.": "Ferma il bot prima di aggiornare.", "There is no update to install.": "Non ci sono aggiornamenti da installare.", "The download is damaged. Try again.": "Il file scaricato è danneggiato. Riprova.", "The package is not complete.": "Il pacchetto non è completo.",
+    "Look for new versions": "Cerca nuove versioni", "Every six hours, on the QuestPilot page on GitHub. Nothing is installed until you choose to.": "Ogni sei ore, sulla pagina di QuestPilot su GitHub. Niente viene installato finché non lo decidi tu.",
 };
 
 export const IT_PATTERNS = [

@@ -13,7 +13,7 @@ from typing import Any, Callable
 IS_WINDOWS = os.name == "nt"
 WINDOW_TITLE = "QuestPilot"
 WINDOW_SIZE = (1440, 900)
-APP_ICON_PATH = Path(__file__).resolve().parents[2] / "images" / "questpilot.ico"
+APP_ICON_PATH = (Path(sys.executable) if getattr(sys, "frozen", False) else Path(__file__).parents[1]).resolve().parent / "images" / "questpilot.ico"
 WINDOWS_APP_ID = "QuestPilot.Desktop"
 _SW_HIDE = 0
 _BUNDLED_WEBVIEW_BINARIES = (
@@ -49,7 +49,7 @@ def hide_console(log_path: Path | None = None) -> bool:
         return False
 
     user32.ShowWindow(ctypes.c_void_p(console_hwnd), _SW_HIDE)
-    _redirect_standard_streams(log_path or console_log_path())
+    redirect_standard_streams(log_path or console_log_path())
     kernel32.FreeConsole()
     return True
 
@@ -60,7 +60,7 @@ def _owns_console(kernel32: Any) -> bool:
     return attached_processes == 1
 
 
-def _redirect_standard_streams(log_path: Path) -> None:
+def redirect_standard_streams(log_path: Path) -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()

@@ -65,6 +65,7 @@ class WebDataService:
         "mumu_capture": ("bool", False),
         "trophies_multiplier": ("int", 1),
         "auto_load_queue_on_startup": ("bool", True),
+        "check_updates": ("bool", True),
     }
 
     DEBUG_FIELDS: dict[str, tuple[str, Any]] = {

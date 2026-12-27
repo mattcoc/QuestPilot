@@ -9,5 +9,6 @@ used_threads = "auto"
 player_tag = ""
 default_trophy_target = 1000
 auto_load_queue_on_startup = true
+check_updates = true
 play_order = "in_order"
 interface_mode = "desktop"

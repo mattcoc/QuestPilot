@@ -68,6 +68,10 @@ main:focus { outline: none; }
 .run-state[data-on] { color: var(--yellow); }
 
 main { flex: 1; width: 100%; max-width: 1360px; margin: 0 auto; padding: 32px 32px 64px; }
+.update { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 20px; padding: 10px 32px; background: var(--yellow); color: #17191a; }
+.update[hidden] { display: none; }
+.update .btn { border-color: #17191a; background: #17191a; color: var(--on-dark); }
+
 .credits { padding: 16px 32px 24px; text-align: center; font-size: 13px; color: var(--muted); }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font: 600 16px var(--sign); cursor: pointer; text-decoration: none; }

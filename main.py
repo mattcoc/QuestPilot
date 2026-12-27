@@ -35,6 +35,19 @@ if __name__ == "__main__" and len(sys.argv) >= 9 and sys.argv[1] == "--debug-vie
     )
     sys.exit(0)
 
+if __name__ == "__main__" and getattr(sys, "frozen", False):
+    os.chdir(Path(sys.executable).resolve().parent)
+    from questpilot import updater
+
+    if len(sys.argv) == 4 and sys.argv[1] == "--finish-update":
+        updater.finish(*sys.argv[2:])
+        sys.exit(0)
+    if sys.stdout is None:
+        from questpilot.webui.desktop import console_log_path, redirect_standard_streams
+
+        redirect_standard_streams(console_log_path())
+    updater.clean_up()
+
 def parse_cli_args(argv=None):
     parser = argparse.ArgumentParser(
         prog="QuestPilot",
@@ -98,7 +111,7 @@ INTERFACE_MODES = frozenset({"desktop", "browser", "headless"})
 
 def _startup_project_root():
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent.parent
+        return Path(sys.executable).resolve().parent
     return Path.cwd().resolve()
 
 
@@ -142,9 +155,11 @@ if CLI_ARGS.no_console and not CONSOLE_HIDDEN:
 
 
 from adbutils import AdbError
+from questpilot import __version__
 import socket
 import threading
 import time
+from questpilot.ball_model import download_ball_model
 from questpilot.match.lobby_automation import LobbyAutomation
 from questpilot.match.play import Play
 from questpilot.match.stage_manager import StageManager
@@ -581,6 +596,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                         time.sleep(target_period - work_time)
 
     os.makedirs("debug_frames", exist_ok=True)
+    download_ball_model()
     main = Main()
     main.main()
 
@@ -660,10 +676,12 @@ if __name__ == "__main__" and CLI_ARGS.benchmark:
     sys.exit(0)
 
 if __name__ == "__main__":
-    print("Starting QuestPilot, based on PylaAI")
+    print(f"Starting QuestPilot {__version__}, based on PylaAI")
     print("PylaAI Discord:", get_discord_link())
     from questpilot.webui import create_app
 
+    if getattr(sys, "frozen", False):
+        threading.Thread(target=download_ball_model, daemon=True, name="ball-model").start()
     port = find_open_port()
     app = create_app(pyla_main, start_discord_bot=True)
     local_url = f"http://127.0.0.1:{port}"
