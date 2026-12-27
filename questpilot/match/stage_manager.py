@@ -20,6 +20,8 @@ PRESENT_SWIPE_DIRECTIONS = ((0, -1), (0, 1), (1, 0), (-1, 0))   # up, down, righ
 PRESENT_SWIPE_SECONDS = 0.15
 PRESENT_SWIPES_PER_ROUND = 6
 PRESENT_LOST_SECONDS = 10.0
+PRESENT_MAX_SECONDS = 90.0
+PRESENT_ROUNDS_PER_CHECK = 3
 # Buffie claw machine: its button is held while the claw drops, then the ball it brings up is tapped open.
 CLAW_HOLD_MAX_SECONDS = 12.0
 CLAW_RELEASE_AFTER_GONE = 1.0
@@ -407,6 +409,7 @@ class StageManager:
         Daily Wins title can be told any more, so the swipes go on through an unrecognised screen ('match') for
         PRESENT_LOST_SECONDS after the present was last seen. Also the handler of the 'present' state."""
         present_seen_at = None
+        started = time.time()
         swipe_round = 0
         while not self._should_leave_screen():
             frame, state = self._current_screen()
@@ -423,7 +426,15 @@ class StageManager:
             # This loop holds the frame loop, so its idle check cannot run: a dialog over the screen would keep it
             # here forever.
             self.Lobby_automation.check_for_idle(frame)
+            if time.time() - started > PRESENT_MAX_SECONDS:
+                print(f"Reward still on screen after {PRESENT_MAX_SECONDS:.0f}s, restarting Brawl Stars.")
+                self.window_controller.restart_brawl_stars()
+                return
             if ripping:
+                # Swipes on the Android home screen would open its notification panel.
+                if swipe_round % PRESENT_ROUNDS_PER_CHECK == 0 and not self.window_controller.is_brawl_stars_running():
+                    print("Brawl Stars closed while opening a present.")
+                    return
                 self.rip_present(swipe_round)
                 swipe_round += 1
             else:

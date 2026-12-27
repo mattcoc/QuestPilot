@@ -33,6 +33,7 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 - Walks around ground that hurts and uses healing pads when badly hurt.
 - In Showdown, breaks boxes and collects power cubes, looks for its teammates and does not follow one that stands still. It can also stay hidden in the bushes.
 - Backs off when it is out of ammo, unless the brawler fights up close.
+- With ranged brawlers, watches every enemy in a fight, keeps its distance and moves towards teammates when outnumbered. This is new and still being measured: the coach compares it with the simpler movement on your own matches.
 
 **Coach**
 - Reads your takedowns, deaths, damage and healing after each match and suggests which brawlers to use more or less. You decide whether to apply it.
@@ -42,6 +43,9 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 **Remote control**
 - Telegram and Discord messages when a quest is completed, a goal is reached or a brawler gains another 100 trophies, and commands to follow the bot and change your list from your phone.
 - A web interface with quests, Brawl Pass progress, live game screen, history, log and settings, in English and Italian.
+
+**Recovery**
+- Restarts Brawl Stars when it closes, freezes or stays on a reward that does not open, and closes the Android notification panel if it covers the game.
 
 ## What it does not do
 

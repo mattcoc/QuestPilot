@@ -28,6 +28,13 @@ AIMED_SUPERS = {"damage", "charge", "dash", "spawnable", "other_target"}
 ESCAPE_SUPERS = {"piper"}
 TURRET_SUPERS = {"jessie", "penny", "pam", "8bit", "mrp", "lola", "larrylawrie"}
 STEADY_SECONDS = 0.35
+# Fights: directions compared, tiles walked in each one, seconds the enemies are followed ahead, and how long the
+# player keeps circling the same way before it may turn.
+FIGHT_DIRECTIONS = 16
+FIGHT_STEP = 1.5
+FIGHT_LOOK_AHEAD = 0.4
+FIGHT_REFRESH = 0.05
+STRAFE_SECONDS = (0.7, 1.6)
 
 class Play:
     _selected_enemy_spawnable = None
@@ -99,6 +106,8 @@ class Play:
         self.aim_supers = config_bool(bot_config.get("aim_supers"), True)
         self.dodge = (None, 0.0)
         self.heading = (None, 0.0)
+        self.strafe = (1, 0.0)
+        self.fight = (0.0, False, (0.0, 0.0))
         self.health = []
         self.time_since_kick = 0.0
         self.time_since_aim = 0.0
@@ -286,6 +295,66 @@ class Play:
                           or self.is_hazard(center, (center[0] + way[0] * self.tile, center[1] + way[1] * self.tile)), current)
         self.dodge = (move, now + 0.12 if move else 0.0)
         return self.normalize_move(*move) if move else None
+
+    def outnumbered(self, reach):
+        """Enemies minus allies, the player included, within reach pixels of the player."""
+        center = self.get_player_hit_circle(self.context["player_data"])[0]
+
+        def near(boxes):
+            return sum(math.dist(self.get_entity_pos(box), center) < reach for box in boxes)
+        return near(self.context["enemy_brawler_data"]) - near(self.context["teammate_data"]) - 1
+
+    def fight_movement(self, target, near, far, cover=False):
+        """Movement that keeps target between near and far pixels away and the other enemies out of reach, moving
+        sideways to be harder to hit, towards teammates when outnumbered and never into a dead end. With cover it
+        also looks for a wall to stand behind. None when every way is blocked."""
+        player, walls, tile = self.context["player_data"], self.context["walls"] or [], self.tile
+        center, radius = self.get_player_hit_circle(player)
+        now = time.time()
+        if now - self.fight[0] < FIGHT_REFRESH and self.fight[1] == cover and not self.is_path_blocked(player, self.fight[2], walls):
+            return self.fight[2]
+        if now >= self.strafe[1]:
+            self.strafe = (random.choice((-1, 1)), now + random.uniform(*STRAFE_SECONDS))
+        body = self.ground_point(target)
+        reach = self.get_brawler_range(self.current_brawler)[1]
+        others, main = [], body
+        for (x, y), (vx, vy) in self.moving(self.context["enemy_brawler_data"], self.enemy_sense):
+            spot = x + vx * FIGHT_LOOK_AHEAD, y + vy * FIGHT_LOOK_AHEAD
+            if math.dist((x, y), body) < 1:
+                main = spot
+            else:
+                others.append(spot)
+        mates = [feet(box, radius) for box in self.active_teammates()]
+        alone = self.outnumbered(reach * 1.1) > 0
+        away = math.dist(body, center) or 1
+        ahead = (body[0] - center[0]) / away, (body[1] - center[1]) / away
+        last = self.heading[0]
+        best = None
+        for i in range(FIGHT_DIRECTIONS):
+            angle = 2 * math.pi * i / FIGHT_DIRECTIONS
+            x, y = math.cos(angle), math.sin(angle)
+            spot = center[0] + x * tile * FIGHT_STEP, center[1] + y * tile * FIGHT_STEP
+            if self.is_path_blocked(player, self.normalize_move(x, y), walls) or self.is_hazard(center, spot):
+                continue
+            distance = math.dist(spot, main)
+            cost = 1.5 * max(0.0, near - distance) / tile + max(0.0, distance - far) / tile
+            cost += sum(0.8 * max(0.0, min(near, reach * 0.8) - math.dist(spot, other)) / tile for other in others)
+            if mates:
+                cost += (0.35 if alone or cover else 0.05) * min(math.dist(spot, mate) for mate in mates) / tile
+            end = center[0] + x * tile * 3, center[1] + y * tile * 3
+            if self.walls_block_swept_circle(center, end, radius * 0.6, walls):
+                cost += 0.5
+            if cover and self.walls_block_line_of_sight(spot, main, walls):
+                cost -= 1.0
+            cost -= 0.5 * self.strafe[0] * (ahead[0] * y - ahead[1] * x)
+            if last:
+                cost -= 0.2 * (x * last[0] + y * last[1]) / (math.hypot(*last) or 1)
+            if best is None or cost < best[0]:
+                best = cost, (x, y)
+        if best is None:
+            return None
+        self.fight = now, cover, self.normalize_move(*best[1])
+        return self.fight[2]
 
     def steady(self, movement, now):
         """Keep going the same way for a moment instead of turning back and forth."""
@@ -994,6 +1063,8 @@ class Play:
                 'avoid_hazard': self.avoid_hazard,
                 'get_heal_pad': self.get_heal_pad,
                 'kick_ball': self.kick_ball,
+                'outnumbered': self.outnumbered,
+                'fight_movement': self.fight_movement,
                 'kick_gap': self.kick_gap,
                 'find_pass': self.find_pass,
                 'aim_super': self.aim_super,

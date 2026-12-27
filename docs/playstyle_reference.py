@@ -192,6 +192,18 @@ def rotate_movement(move_str: str, angle_radian: float) -> str:
     return ""
 
 
+def outnumbered(reach: float) -> int:
+    """Enemies minus allies, the player included, within reach pixels of the player. Above 0 when outnumbered."""
+    return 0
+
+
+def fight_movement(target: Tuple[float, float], near: float, far: float, cover: bool = False) -> Optional[Tuple[float, float]]:
+    """Movement that keeps target between near and far pixels away and the other enemies out of reach.
+    With cover it also looks for a wall to stand behind. None when every way is blocked.
+    """
+    return None
+
+
 # Separate class lists are also available; enemy_data combines brawlers and hostile spawnables.
 enemy_brawler_data: List[List[float]] = []
 enemy_spawnable_data: List[List[float]] = []

@@ -132,7 +132,7 @@ install_requires = [
 
 setup(
     name="QuestPilot",
-    version="1.1.0",
+    version="1.1.1",
     packages=[],
     install_requires=install_requires,
 )

@@ -292,10 +292,18 @@ class WindowController:
     def restart_brawl_stars(self):
         self.device.app_stop(self.BRAWL_STARS_PACKAGE)
         time.sleep(1)
+        self.close_notification_panel()
         self.device.app_start(self.BRAWL_STARS_PACKAGE)
         time.sleep(3)
         self.restarted_at = time.time()
         print("Brawl stars restarted successfully.")
+
+    def close_notification_panel(self):
+        """Android's notification panel stays over the game even when the game restarts; does nothing when closed."""
+        try:
+            self.device.shell("cmd statusbar collapse", timeout=5)
+        except Exception as e:
+            print(f"Notification panel not closed ({type(e).__name__}).")
 
     def game_file_table_size(self):
         """Open-file table of the game, a power of two: 32768 means more than 16384 files, half of Android's limit."""

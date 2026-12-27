@@ -212,7 +212,8 @@ def status_message(runtime, session, snapshot, queue, wanted=True):
                         + (f" · {runtime['fps']} FPS" if runtime.get("fps") else "")])
 
 
-TRIALS = {"retreat": ("retreating sooner", "retreating later"), "distance": ("fighting from farther away", "fighting from closer"),
+TRIALS = {"position": ("watching every enemy in fights", "watching only the nearest enemy in fights"),
+          "retreat": ("retreating sooner", "retreating later"), "distance": ("fighting from farther away", "fighting from closer"),
           "ball": ("finishing the fight before going for the ball", "leaving the fight sooner to go for the ball")}
 
 

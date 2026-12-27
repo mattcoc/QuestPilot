@@ -190,6 +190,7 @@ class ForegroundAppCheck(threading.Thread):
 
     def run(self):
         try:
+            self.window_controller.close_notification_panel()
             opened_app = self.window_controller.device.app_current().package.strip()
             self.result = (opened_app, self.window_controller.is_brawl_stars_package(opened_app), None)
         except Exception as exc:  # AdbError and friends: handled by reconnecting, as a failed check always was

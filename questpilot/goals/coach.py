@@ -17,6 +17,7 @@ FILE = "coach.json"
 LOCK = threading.RLock()
 KEEP_MATCHES, KEEP_CHANGES = 3000, 60
 PARAMS = {
+    "position": {"step": 1.0, "min": 0.0, "max": 1.0, "objectives": ("win", "defeat", "damage")},
     "retreat": {"step": 0.25, "min": 0.5, "max": 1.5, "objectives": ("win", "defeat", "damage", "heal")},
     "distance": {"step": 0.15, "min": 0.7, "max": 1.3, "objectives": ("win", "defeat", "damage")},
     "ball": {"step": 0.5, "min": 0.5, "max": 2.0, "objectives": ("win",)},
@@ -34,7 +35,7 @@ TEXTS = {
     "best_heal": "{name} heals {rate} health a minute, your other brawlers {others}. Better to choose it for those quests.",
     "deaths": "{name} is defeated {rate} times a match, your other brawlers {others}. It may need more upgrades or a play style of its own.",
 }
-PARAM_NAMES = {"retreat": "when to retreat", "distance": "fighting distance", "ball": "leaving a fight for the ball"}
+PARAM_NAMES = {"position": "positioning in fights", "retreat": "when to retreat", "distance": "fighting distance", "ball": "leaving a fight for the ball"}
 
 
 def empty():

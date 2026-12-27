@@ -21,7 +21,7 @@ const PAGES = {
         toggle("bot", "collect_cubes", "Collect power cubes", "In Showdown, breaks the boxes nearby and picks up the cubes when no enemy is close."),
         toggle("bot", "camp_bushes", "Hide in bushes in Showdown", "Stays hidden longer, moves from bush to bush and shoots only at close enemies. Fewer fights, slower quests."),
         toggle("bot", "online_stats", "Use online statistics to choose the brawler", "Once a week reads the win rates of every mode from BrawlPick and the attack ratings from BrawlAPI. Nothing about you is sent. Off, only the role and your own matches count."),
-        toggle("bot", "coach_tuning", "Let the coach try changes", "Tries small changes to when the bot retreats, its distance and when it goes for the ball. Off, it uses the original play style. Only play styles written for it use this."),
+        toggle("bot", "coach_tuning", "Let the coach try changes", "Tries small changes to where the bot stands in fights, when it retreats, its distance and when it goes for the ball. Off, it uses the original play style. Only play styles written for it use this."),
         toggle("bot", "play_again_on_win", "Play again after a win", "Starts another match right after a win."),
         num("general", "run_for_minutes", "Stop after (minutes)", "0 means no limit.", { min: 0 }),
         num("general", "default_trophy_target", "Default trophy goal", "Used when you add a brawler to the list.", { min: 0 }),

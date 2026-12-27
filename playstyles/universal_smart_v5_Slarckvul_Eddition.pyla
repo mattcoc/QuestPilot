@@ -28,6 +28,9 @@ CAMPING = showdown is not None and camp_bushes and not FIGHTING
 SURVIVING = showdown is not None and objective == "win"
 RETREAT_HEALTH = {"damage": 0.45, "heal": 0.5}.get(objective, 0.6 if SURVIVING else 0.35) * tuning.get("retreat", 1.0)
 DISTANCE = tuning.get("distance", 1.0)
+POSITIONING = tuning.get("position", 1.0) > 0.5
+LOW_AMMO = player_ammo < 0.34
+FIGHT_DISTANCES = {"SNIPER": (0.65, 0.92), "LOBS": (0.58, 0.9), "RANGED": (0.6, 0.92)}
 REACH = 1.2 if objective == "damage" else 1.0
 LEAVE_FOR_BALL = 0.6 * tuning.get("ball", 1.0)
 WOUNDED = 0.85
@@ -475,6 +478,13 @@ def is_outnumbered():
     helpers = [t for t in teammate_data if get_distance(get_entity_pos(t), ball_pos) < attack_range * 0.8]
     return len(near) >= 2 and len(near) > len(helpers)
 
+def is_ball_worth_it():
+    if not POSITIONING or ball_holder == "enemy":
+        return True
+    mine = get_distance(ball_pos, player_pos)
+    theirs = min([get_distance(get_entity_pos(e), ball_pos) for e in enemy_brawler_data], default=99999)
+    return mine < theirs * 1.2 or (player_health > 0.6 and not LOW_AMMO and outnumbered(attack_range * 1.1) <= 0)
+
 def ball_movement():
     if ball_holder == "teammate" and objective == "win":
         return path_move((ball_pos[0], ball_pos[1] - TILE_SIZE * 2.5))
@@ -488,6 +498,40 @@ def drop_ball():
     ahead = (player_pos[0], max(0, player_pos[1] - TILE_SIZE * 6))
     kick_ball((goal[0], goal[1] - TILE_SIZE * 1.4) if goal is not None else ahead)
     return True
+
+
+# ═══════════════════════════════════════════════════════
+#  POSITIONING
+# ═══════════════════════════════════════════════════════
+
+def positioned_movement():
+    if not POSITIONING or archetype not in FIGHT_DISTANCES:
+        return None
+    near, far = [min(0.92, part * DISTANCE) * attack_range for part in FIGHT_DISTANCES[archetype]]
+    careful = LOW_AMMO or outnumbered(attack_range * 1.1) > 0
+    if careful:
+        near, far = max(near, attack_range * 0.8), attack_range * 1.05
+    elif enemy_distance > near and not is_enemy_hittable(player_pos, enemy_coords, walls, "attack"):
+        return path_move(enemy_coords)
+    move = fight_movement(enemy_coords, near, far)
+    if move is not None:
+        path_moves.append(move)
+    return move
+
+def retreat_health():
+    if not POSITIONING:
+        return RETREAT_HEALTH
+    if outnumbered(attack_range * 1.1) > 0:
+        return RETREAT_HEALTH + 0.2
+    weak = [e for e in enemy_brawler_data if get_entity_pos(e) == enemy_coords and (get_health(e) or 1.0) < 0.3]
+    return RETREAT_HEALTH - 0.1 if weak and not LOW_AMMO else RETREAT_HEALTH
+
+def retreat_movement():
+    move = fight_movement(enemy_coords, attack_range * 1.25, attack_range * 2.0, True) if POSITIONING else None
+    if move is None:
+        return path_move((player_pos[0] * 2 - enemy_coords[0], player_pos[1] * 2 - enemy_coords[1]))
+    path_moves.append(move)
+    return move
 
 
 # ═══════════════════════════════════════════════════════
@@ -661,17 +705,21 @@ else:
             else:
                 movement = move_toward(enemy_coords)
 
-        if EMPTY and archetype not in ("TANK", "ASSASSIN") and enemy_distance < attack_range * 0.8:
+        positioned = positioned_movement()
+        if positioned is not None:
+            movement = positioned
+
+        elif EMPTY and archetype not in ("TANK", "ASSASSIN") and enemy_distance < attack_range * 0.8:
             movement = move_away_from(enemy_coords)
 
         if (SURVIVING or CAMPING) and enemy_distance > attack_range * (0.7 if CAMPING else 1.0):
             movement = no_enemy_movement()
 
-        if ball_pos is not None and ball_holder != "teammate" and enemy_distance > safe_range * LEAVE_FOR_BALL and (not FIGHTING or enemy_distance > attack_range):
+        if ball_pos is not None and ball_holder != "teammate" and enemy_distance > safe_range * LEAVE_FOR_BALL and (not FIGHTING or enemy_distance > attack_range) and is_ball_worth_it():
             movement = ball_movement() or movement
 
         # Tratamento contra paredes quando em combate
-        elif is_blocked(movement):
+        elif movement not in path_moves and is_blocked(movement):
             if enemy_distance < safe_range:
                 preferred = move_away_from(enemy_coords)
             else:
@@ -687,8 +735,8 @@ if movement is None:
     movement = (0, 0)
 
 if ball_holder != "me" and anti_gas_movement is None and enemy_coords is not None:
-    if player_health < RETREAT_HEALTH and enemy_distance < attack_range * 1.1:
-        movement = path_move((player_pos[0] * 2 - enemy_coords[0], player_pos[1] * 2 - enemy_coords[1]))
+    if player_health < retreat_health() and enemy_distance < attack_range * 1.1:
+        movement = retreat_movement()
 
 if ball_holder != "me":
     movement = get_dodge_movement(movement) or movement

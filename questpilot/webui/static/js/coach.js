@@ -3,6 +3,7 @@ import { language, number, plural, t } from "./i18n.js";
 import { $, attempt, bar, esc, portrait, setHTML, title } from "./ui.js";
 
 const PARAMS = {
+    position: ["Watch every enemy in fights", "Watch only the nearest enemy in fights"],
     retreat: ["Retreat sooner", "Retreat later"],
     distance: ["Fight from farther away", "Fight from closer"],
     ball: ["Finish the fight before going for the ball", "Leave the fight sooner to go for the ball"],
@@ -25,7 +26,7 @@ function suggestion(item) {
 
 function trial(item) {
     const done = Math.min(item.usual, item.changed);
-    return `<li class="trial"><div><p class="quest-title">${change(item)}</p><p class="muted">${where(item)}: ${t("{to} instead of {from} of the original value", { to: percent(item.to), from: percent(item.from) })}</p></div>
+    return `<li class="trial"><div><p class="quest-title">${change(item)}</p><p class="muted">${where(item)}${item.param === "position" ? "" : `: ${t("{to} instead of {from} of the original value", { to: percent(item.to), from: percent(item.from) })}`}</p></div>
         <div class="progress">${bar(done, item.goal, change(item))}<span class="num">${t("{a} matches with the change, {b} without", { a: item.changed, b: item.usual })}</span></div></li>`;
 }
 
