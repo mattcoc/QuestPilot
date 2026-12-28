@@ -145,7 +145,7 @@ def detect_archetype():
 
     if _brawler_name in TANKS:
         return "TANK"
-    if sr == 0.0 and ar <= 256:
+    if (sr == 0.0 and ar <= 256) or brawler_info.get("tap_range"):
         return "ASSASSIN"
     if ignores_walls:
         return "LOBS"
@@ -160,12 +160,17 @@ archetype = detect_archetype()
 #  ATTACK HELPERS
 # ═══════════════════════════════════════════════════════
 
-def do_attack():
-    if not must_hold:
+def hold_seconds(distance):
+    """How long to charge the attack. A brawler with a tap_range hits up to there with a tap, and farther the longer it charges."""
+    full = float(brawler_info.get("hold_attack", 0.0))
+    near = float(brawler_info.get("tap_range", 0.0)) * attack_range / float(brawler_info["attack_range"])
+    return full * min(1.0, max(0.0, (distance - near) / (attack_range - near))) if near else full
+
+def do_attack(distance):
+    hold_attack_time = hold_seconds(distance)
+    if not must_hold or (hold_attack_time == 0 and persistent_data["time_since_holding_attack"] is None):
         attack()
         return
-
-    hold_attack_time = float(brawler_info.get("hold_attack", 0.0))
 
     if persistent_data["time_since_holding_attack"] is None:
         persistent_data["time_since_holding_attack"] = time.time()
@@ -225,7 +230,7 @@ def try_attack(enemy_coords, enemy_distance):
                 persistent_data["last_gadget_use"] = time.time()
 
         if must_hold or ignores_walls or not lead_attack(enemy_coords):
-            do_attack()
+            do_attack(enemy_distance)
         return True
 
     return False
@@ -306,7 +311,7 @@ def loot():
         persistent_data.pop("crate_since")
         return None
     if must_hold or player_ammo > 0.4:
-        do_attack() if must_hold else aim_attack(spot)
+        do_attack(get_distance(spot, player_pos)) if must_hold else aim_attack(spot)
     return (0, 0)
 
 def hide():

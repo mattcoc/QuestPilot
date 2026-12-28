@@ -1058,7 +1058,8 @@
     "nori": {
         "class": "Assassin",
         "attack_range": 533,
-        "hold_attack": 0,
+        "hold_attack": 2.5,
+        "tap_range": 237,
         "ignore_walls_for_attacks": false,
         "ignore_walls_for_supers": true,
         "safe_range": 328,

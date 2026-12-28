@@ -1024,6 +1024,9 @@ class Play:
         return target_x, target_y
 
     def loop(self, brawler, data, current_time):
+        if brawler != self.current_brawler:
+            # An attack the previous brawler was still charging would keep the next one from using its Super and gadget.
+            self.persistent_data["time_since_holding_attack"] = None
         self.current_brawler = brawler
         self.context = {
                 'player_data': data['player'][0],
