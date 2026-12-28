@@ -55,7 +55,7 @@ It skips quests for Duels, for Ranked, for teams or friends, and those that need
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- An Android emulator with ADB enabled. It has been tested on MuMuPlayer at 1600x900, where an experimental setting reads the picture about 30 ms earlier.
+- An Android emulator with ADB enabled. It has been tested on MuMuPlayer at 1600x900, where an experimental setting reads the picture about 30 ms earlier. A tablet or phone with USB debugging works too, see below.
 - Brawl Stars **in English**
 - A GPU is recommended. The program uses DirectML, which runs on NVIDIA, AMD and Intel, and falls back to the CPU.
 
@@ -65,7 +65,7 @@ It skips quests for Duels, for Ranked, for teams or friends, and those that need
 2. Extract it to a folder you can write to, such as Documents, not Program Files.
 3. Open `QuestPilot.exe`. The program is not signed, so Windows may show a warning the first time.
 
-The first start downloads the ball detection model from [its author's repository](https://github.com/AngelFireLA/BrawlStarsBotMaking).
+The first start downloads the ball detection model from [its author's repository](https://github.com/AngelFireLA/BrawlStarsBotMaking). It also asks if it may read the processor, graphics card and memory of the PC: if you agree, it tests them for a few seconds and sets where the vision runs, the threads and how often it looks for walls. You can undo it at once, or repeat it from **Settings > Emulator**.
 
 ### Updates
 
@@ -102,6 +102,16 @@ On NVIDIA, the setup can also use CUDA. To update, run `git pull`. `tools/build.
 | `--no-console` | From the source, hides the console and writes to `questpilot.log`. Ignored when started from an existing terminal |
 | `--no-webapp` | Opens the interface in the default browser |
 
+### On a tablet or phone
+
+The game can run on a real Android device, so the PC only runs the bot. It does not need root.
+
+1. On the device, turn on the developer options and **USB debugging**. Some brands, such as Xiaomi, also need **USB debugging (Security settings)** to accept touches from the PC.
+2. Connect it with a USB cable, unlock it and allow the PC.
+3. In **Settings > Emulator > Tablet or phone**, press **Find** and choose it.
+
+While the bot plays, the screen is set to 16:9 and stays on; Brawl Stars opens again after the change. Both go back when the bot stops. If the cable comes out first, connect the device and open QuestPilot again, or run `adb shell wm size reset`.
+
 ## Telegram and Discord
 
 Both are optional. Add your own bot token in **Settings > Notifications**. The first time, QuestPilot gives your bot its name and picture; if you change them later, they stay yours.
@@ -126,7 +136,7 @@ Telegram answers only the chat you configured. On Discord, set your user ID too:
 
 ## Privacy
 
-Matches, statistics and settings stay on your computer. QuestPilot connects to:
+Matches, statistics, settings and what QuestPilot reads about your PC stay on your computer. QuestPilot connects to:
 
 - **GitHub**: looks for new versions, which you can turn off in the settings, and downloads the ball model and the updates you install.
 - **PylaAI**: version check, announcements, brawler data and an anonymous daily user count, which you can turn off in the settings.
@@ -149,7 +159,7 @@ questpilot/
   match/           playing: movement, attacks, senses, screens of the game, trophies
   goals/           what to play for: quests, brawler choice, game modes, coach, list
   vision/          running the detection models
-  device/          emulator: screen, touch, scrcpy, speed test
+  device/          emulator: screen, touch, scrcpy, speed test, settings for the PC, screen size of a tablet
   chat/            Telegram and Discord bots, commands and messages
   webui/           web interface and its window
 ```

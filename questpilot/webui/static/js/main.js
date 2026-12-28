@@ -7,6 +7,7 @@ import * as coach from "./coach.js";
 import * as history from "./history.js";
 import * as log from "./log.js";
 import * as settings from "./settings.js";
+import { offerTuning } from "./tuning.js";
 
 const VIEWS = { quests, brawlers, coach, history, log, settings };
 const LABELS = { quests: "Quests", brawlers: "Brawlers", coach: "Coach", history: "History", log: "Log", settings: "Settings" };
@@ -69,14 +70,14 @@ async function loop() {
     setTimeout(loop, 2000);
 }
 
-async function askStats() {
-    dialog(t("Anonymous user count"), `
+function askStats() {
+    return new Promise((done) => dialog(t("Anonymous user count"), `
         <p class="lead">${t("Once a day this sends a random install ID and the version to the PylaAI project, which QuestPilot is based on, so it can count its users. No player tag, account or token is sent.")}</p>
         <div class="actions"><button class="btn" data-stats="no" data-close>${t("Don't send")}</button><button class="btn" data-stats="yes" data-close>${t("Send")}</button></div>`,
     (box) => box.addEventListener("click", (event) => {
         const choice = event.target.dataset.stats;
         if (choice) post("/api/privacy-choices", { usage_stats: choice === "yes" }).then((r) => { store.settings.general.usage_stats = r.usage_stats; });
-    }));
+    })).addEventListener("close", done));
 }
 
 async function start() {
@@ -99,8 +100,9 @@ async function start() {
         addEventListener("hashchange", () => { route(); refresh(); });
         route();
         refresh();
-        if (data.privacy_prompt?.show) askStats();
         setTimeout(loop, 2000);
+        if (data.privacy_prompt?.show) await askStats();
+        if (!store.runtime.is_running && (await get("/api/pc-tuning").catch(() => null))?.ask) offerTuning(store);
     } catch (error) {
         setHTML($("#view"), `<div class="empty"><h1>${t("QuestPilot could not load")}</h1><p>${t("Reload the page. If it happens again, restart QuestPilot.")}</p><p class="error">${esc(error.message)}</p></div>`);
     }

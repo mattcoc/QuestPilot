@@ -88,6 +88,9 @@ class BallSense:
             self.holder = name
 
 
+BUMP_SECONDS = 3.0
+
+
 class ProjectileSense:
     """Small fast blobs in the frame difference after the camera motion is removed, followed for a few frames."""
     SIZE = (800, 448)
@@ -108,6 +111,8 @@ class ProjectileSense:
         self.projectiles = []
         self.last_frame = None
         self.trail = []
+        self.push = None
+        self.bumps = []
 
     @staticmethod
     def camera(previous, current):
@@ -144,7 +149,7 @@ class ProjectileSense:
             return None
         self.last_frame = frame
         if self.frames and now - self.frames[-1][2] > 0.15:
-            self.frames, self.tracks, self.projectiles, self.trail = [], [], [], []
+            self.frames, self.tracks, self.projectiles, self.trail, self.bumps = [], [], [], [], []
         width, height = self.SIZE
         scale = frame.shape[1] / width
         previous = self.frames[-1][1] if self.frames else None
@@ -160,6 +165,7 @@ class ProjectileSense:
         spot = np.array([(player[0] + player[2]) / 2 / scale, player[3] / scale, 1.0])
         trail = [(t, motion @ p) for t, p in self.trail if now - t < 1.2]
         self.trail = trail + [(now, spot)]
+        self.bumps = [(t, motion @ p) for t, p in self.bumps if now - t < BUMP_SECONDS]
         if not self.find_shots:
             return motion
         first, middle, last = self.frames[0], self.frames[self.STEP], self.frames[-1]
@@ -230,6 +236,30 @@ class ProjectileSense:
         """The player really moved over the last second, whatever the joystick says."""
         old = [p for t, p in self.trail if 0.7 < now - t < 1.2]
         return bool(old) and math.dist(old[0][:2], self.trail[-1][1][:2]) * scale > tile * 0.8
+
+    def feel_walls(self, now, movement, center, radius, tile, scale):
+        """Remembers what stopped a player that was moving and still pushes the same way: a wall the detector does not see."""
+        size = math.hypot(*movement)
+        if size < 1:
+            self.push = None
+            return
+        x, y = movement[0] / size, movement[1] / size
+        if self.push is None or x * self.push[0] + y * self.push[1] < 0.8:
+            self.push = x, y, now
+        if now - self.push[2] < 0.5 or not self.trail:
+            return
+        here = self.trail[-1][1][:2]
+        recent = [math.dist(p[:2], here) * scale for t, p in self.trail if now - t < 0.5]
+        before = [math.dist(p[:2], here) * scale for t, p in self.trail if now - t > 0.9]
+        if before and max(before) > tile * 0.4 and len(recent) > 3 and max(recent) < tile * 0.15:
+            ahead = radius * 0.8 + tile * 0.4
+            self.bumps = self.bumps[-5:] + [(now, np.array([(center[0] + x * ahead) / scale, (center[1] + y * ahead) / scale, 1.0]))]
+            self.push = None
+
+    def felt_walls(self, now, tile, scale):
+        half = tile * 0.4
+        return [[p[0] * scale - half, p[1] * scale - half, p[0] * scale + half, p[1] * scale + half]
+                for t, p in self.bumps if now - t < BUMP_SECONDS]
 
     def threats(self, now, center, radius, tile, enemies, teammates):
         """[(offset from center, velocity, hit distance)] of the shots that may hit within THREAT_SECONDS, whatever the player does."""
@@ -489,6 +519,37 @@ def read_bar_health(frame, box, side):
             continue
         shares.append((np.flatnonzero(full_row)[-1] - known[0] + 1) / width)
     return float(np.median(shares)) if len(shares) >= 3 else None
+
+
+BAR_SHAPE = {"player": (46, 40, ((0, 90, 150), (70, 255, 255))), "enemy": (37, 32, ((172, 150, 150), (180, 255, 255)))}
+
+
+def measure_bar(frame, box, side):
+    """Share of a health bar left of the first other color, or None when the bar is covered, off screen or flashing."""
+    half, top, fill = BAR_SHAPE[side]
+    scale = frame.shape[1] / 1600
+    middle, y = (box[0] + box[2]) / 2, box[1]
+    x1, x2 = round(middle - half * scale), round(middle + half * scale)
+    best = 0.8, None
+    for shift in (0, -2, 2, -4, 4):
+        y1 = round(y + (top + shift) * scale)
+        bar = frame[max(0, y1):y1 + max(3, round(5 * scale)), max(0, x1):x2]
+        if x1 < 0 or y1 < 0 or bar.shape[0] < 3 or bar.shape[1] < x2 - x1:
+            continue
+        hsv = cv2.cvtColor(bar, cv2.COLOR_RGB2HSV)
+        full = (cv2.inRange(hsv, *fill) > 0).mean(0) > 0.5
+        empty = (cv2.inRange(hsv, (108, 60, 40), (140, 255, 135)) > 0).mean(0) > 0.5
+        known = (full | empty)[2:-2].mean()
+        if known > best[0] and full[:8].any():
+            best = known, round(float(min(1.0, (np.flatnonzero(full)[-1] + 1) / (len(full) - 2))), 3)
+    return best[1]
+
+
+def is_spectating(frame):
+    """True while the blue panel of the followed brawler is shown: the player is dead."""
+    height, width = frame.shape[:2]
+    panel = frame[round(height * 0.878):round(height * 0.93), round(width * 0.8):round(width * 0.85)]
+    return bool((np.abs(np.median(panel.reshape(-1, 3), 0) - (52, 128, 247)) < 25).all())
 
 
 def find_goal(out_of_bounds, size, tile, cell=11):

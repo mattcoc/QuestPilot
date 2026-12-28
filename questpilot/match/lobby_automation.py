@@ -80,6 +80,15 @@ class LobbyAutomation:
             time.sleep(min(poll_interval, max(end_time - time.time(), 0)))
         return False
 
+    @classmethod
+    def _wait_until(cls, check, seconds, runtime_control=None, stop_event=None):
+        """Repeat check until it is true or the seconds are over: the menu can take a moment to show the result."""
+        end_time = time.time() + ui_delay(seconds)
+        while not check():
+            if time.time() >= end_time or cls._sleep_interruptible(0.3, runtime_control, stop_event):
+                return False
+        return True
+
     def select_brawler(self, brawler, get_latest_state, stop_event=None, runtime_control=None, can_select=None):
         self.window_controller.screenshot()
         wr = self.window_controller.width_ratio
@@ -126,7 +135,10 @@ class LobbyAutomation:
                 print("Brawler selection aborted by user.")
                 return "aborted"
 
-            if can_select and not can_select(brawler_search_name, opened=False):
+            if can_select and not self._wait_until(lambda: can_select(brawler_search_name, opened=False), 5, runtime_control, stop_event):
+                if self._should_interrupt(runtime_control, stop_event):
+                    print("Brawler selection aborted by user.")
+                    return "aborted"
                 print(f"Brawler '{brawler_search_name}' was not found, not selecting it.")
                 return "failed"
 
@@ -136,7 +148,10 @@ class LobbyAutomation:
                 print("Brawler selection aborted by user.")
                 return "aborted"
 
-            if can_select and not can_select(brawler_search_name, opened=True):
+            if can_select and not self._wait_until(lambda: can_select(brawler_search_name, opened=True), 3, runtime_control, stop_event):
+                if self._should_interrupt(runtime_control, stop_event):
+                    print("Brawler selection aborted by user.")
+                    return "aborted"
                 print(f"Brawler '{brawler_search_name}' is not available, not selecting it.")
                 return "failed"
 

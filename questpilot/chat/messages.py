@@ -215,6 +215,7 @@ def status_message(runtime, session, snapshot, queue, wanted=True):
 
 TRIALS = {"position": ("watching every enemy in fights", "watching only the nearest enemy in fights"),
           "retreat": ("retreating sooner", "retreating later"), "distance": ("fighting from farther away", "fighting from closer"),
+          "alone": ("waiting for teammates when alone against more enemies", "fighting on when alone against more enemies"),
           "ball": ("finishing the fight before going for the ball", "leaving the fight sooner to go for the ball")}
 
 

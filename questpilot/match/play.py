@@ -8,7 +8,7 @@ import os
 from questpilot.match.match_logger import MatchLogger
 from questpilot.vision.detect import Detect
 from questpilot.goals.online_stats import shot_speed
-from questpilot.match.senses import BallSense, EnemySense, IdleSense, ProjectileSense, feet, find_goal, find_pads, lane_gap, path_step, plan_dodge, read_bar_health, read_ammo, read_health, same_box
+from questpilot.match.senses import BallSense, EnemySense, IdleSense, ProjectileSense, feet, find_goal, find_pads, is_spectating, lane_gap, measure_bar, path_step, plan_dodge, read_bar_health, read_ammo, read_health, same_box
 from questpilot.match.state_finder import get_state
 from questpilot.utils import load_toml_as_dict, count_hsv_pixels, load_brawlers_info, interpret_pyla_code, \
     count_mask_pixels, JOYSTICK_RADIUS, clamp, config_bool, is_safe_ast
@@ -170,6 +170,12 @@ class Play:
         return self.TILE_SIZE * (self.window_controller.scale_factor or 1)
 
     @property
+    def movement_obstacles(self):
+        """What stops the player besides the walls: seen by the detector, or felt by walking into it."""
+        felt = self.projectile_sense.felt_walls(time.time(), self.tile, self.sense_scale) if self.projectile_sense else []
+        return self.last_movement_obstacles + felt
+
+    @property
     def sense_scale(self):
         return self.window_controller.width / ProjectileSense.SIZE[0]
 
@@ -192,6 +198,14 @@ class Play:
                 for sense, boxes in ((self.enemy_sense, enemies), (self.mate_sense, teammates)):
                     sense.update(now, motion, self.sense_scale, feet(player, radius), [feet(box, radius) for box in boxes])
                 self.idle_sense.update(now, motion, self.sense_scale, self.tile, [feet(box, radius) for box in teammates])
+
+    def measured_bars(self, frame, data):
+        """For the match log: health and ammo of the player and [center x, top, health] of the enemies, None when not readable."""
+        if not self.match_logger.active:
+            return {}
+        return {"health_bar": measure_bar(frame, data["player"][0], "player"), "ammo": self.ammo[-1] if self.ammo else None,
+                "enemy_health": [[round(float(box[0] + box[2]) / 2), round(float(box[1])), measure_bar(frame, box, "enemy")]
+                                 for box in data["enemy"]]}
 
     def reset_senses(self):
         self.health, self.ammo = [], []
@@ -238,7 +252,7 @@ class Play:
         center, radius = self.get_player_hit_circle(self.context["player_data"])
         if center is None or not self.window_controller.width:
             return None
-        walls = list(self.context["walls"] or []) + self.last_movement_obstacles
+        walls = list(self.context["walls"] or []) + self.movement_obstacles
         step = path_step(center, target, walls, radius * 0.8, (self.window_controller.width, self.window_controller.height),
                          hazards=self.last_hazards)
         if step is None or math.dist(step, center) < 1:
@@ -551,7 +565,7 @@ class Play:
         width, height = self.window_controller.width, self.window_controller.height
         if not (radius < spot[0] < width - radius and radius < spot[1] < height - radius):
             return False
-        taken = list(self.context["walls"] or []) + self.last_movement_obstacles + self.last_hazards
+        taken = list(self.context["walls"] or []) + self.movement_obstacles + self.last_hazards
         return all(self.point_rect_distance_sq(spot, box) > (radius * 0.8) ** 2 for box in taken)
 
     def landing_spot(self, center, enemy, distance, radius):
@@ -939,7 +953,10 @@ class Play:
             return False
 
         new_pos = (hit_circle_center[0] + dx, hit_circle_center[1] + dy)
-        obstacles = list(walls or []) + self.last_movement_obstacles
+        obstacles = list(walls or []) + self.movement_obstacles
+        # Against a wall the circle already overlaps it a little: walking along it is still free.
+        nearest = min((self.point_rect_distance_sq(hit_circle_center, wall[:4]) for wall in obstacles), default=math.inf) ** 0.5
+        hit_circle_radius = max(hit_circle_radius * 0.6, min(hit_circle_radius, nearest - 2))
         return self.walls_block_swept_circle(hit_circle_center, new_pos, hit_circle_radius, obstacles)
 
     @staticmethod
@@ -1105,6 +1122,9 @@ class Play:
         else:
             self.last_movement_change_time = current_time
         movement = self.unstuck_movement_if_needed(movement, current_time)
+        if self.projectile_sense:
+            center, radius = self.get_player_hit_circle(self.context["player_data"])
+            self.projectile_sense.feel_walls(current_time, movement, center, radius, self.tile, self.sense_scale)
         return movement
 
     def check_if_hypercharge_ready(self, frame):
@@ -1295,7 +1315,9 @@ class Play:
             data['water'] = self.last_water_data
             data['rope_fence'] = self.last_rope_fence_data
 
-        self.match_logger.log_frame(t=time.perf_counter(), state=main.get_latest_state(), detections=data)
+        self.match_logger.log_frame(t=time.perf_counter(), state=main.get_latest_state(), detections=data,
+                                    spectating=self.match_logger.active and is_spectating(frame))
+        self.match_logger.log_banner(frame)
         data = self.validate_game_data(data)
         self.track_no_detections(data)
         if data:
@@ -1337,7 +1359,8 @@ class Play:
         movement = self.loop(brawler, data, current_time)
         self.match_logger.log("decision", t=time.perf_counter(), movement=movement,
                               super_ready=self.is_super_ready, gadget_ready=self.is_gadget_ready,
-                              hypercharge_ready=self.is_hypercharge_ready)
+                              hypercharge_ready=self.is_hypercharge_ready,
+                              health=round(self.health[-1], 3) if self.health else None, **self.measured_bars(frame, data))
         self.publish_debug_view(frame, data, state, movement)
         if movement is not None:
             self.do_movement(movement)

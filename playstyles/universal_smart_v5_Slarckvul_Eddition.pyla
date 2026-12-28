@@ -22,21 +22,22 @@ SHOWDOWN_MEMORY_SECONDS = 60.0
 HIDE_SECONDS = 20.0 if camp_bushes else 6.0
 LOOT_TILES = 9.0
 CRATE_SECONDS = 12.0
-EMPTY = player_ammo < 0.1
+must_hold = must_brawler_hold_attack(_brawler_name, brawlers_info)
+# The bar of a brawler that charges its attack only fills while the attack is held: empty does not mean out of ammo.
+EMPTY = player_ammo < 0.1 and not must_hold
 FIGHTING = objective in ("damage", "defeat")
 CAMPING = showdown is not None and camp_bushes and not FIGHTING
 SURVIVING = showdown is not None and objective == "win"
 RETREAT_HEALTH = {"damage": 0.45, "heal": 0.5}.get(objective, 0.6 if SURVIVING else 0.35) * tuning.get("retreat", 1.0)
 DISTANCE = tuning.get("distance", 1.0)
 POSITIONING = tuning.get("position", 1.0) > 0.5
-LOW_AMMO = player_ammo < 0.34
+LOW_AMMO = player_ammo < 0.34 and not must_hold
+REGROUPING = tuning.get("alone", 1.0) > 0.5 and objective == "win" and showdown is None
 FIGHT_DISTANCES = {"SNIPER": (0.65, 0.92), "LOBS": (0.58, 0.9), "RANGED": (0.6, 0.92)}
 REACH = 1.2 if objective == "damage" else 1.0
 LEAVE_FOR_BALL = 0.6 * tuning.get("ball", 1.0)
 WOUNDED = 0.85
 TANKS = ["ash", "bull", "darryl", "frank", "buster", "hank"]
-
-must_hold = must_brawler_hold_attack(_brawler_name, brawlers_info)
 
 safe_range, attack_range, super_range = get_brawler_range(_brawler_name)
 player_pos = get_entity_pos(player_data)
@@ -85,6 +86,11 @@ def move_toward(target_pos):
     dx = target_pos[0] - player_pos[0]
     dy = target_pos[1] - player_pos[1]
     full = normalize_move(dx, dy)
+    if is_blocked(full):
+        around = path_toward(target_pos)
+        if around is not None:
+            path_moves.append(around)
+            return around
     x_only = normalize_move(dx, 0)
     y_only = normalize_move(0, dy)
     return first_unblocked([full, x_only, y_only], full)
@@ -299,7 +305,7 @@ def loot():
         persistent_data["skip_crates_until"] = time.time() + 15.0
         persistent_data.pop("crate_since")
         return None
-    if player_ammo > 0.4:
+    if must_hold or player_ammo > 0.4:
         do_attack() if must_hold else aim_attack(spot)
     return (0, 0)
 
@@ -375,6 +381,10 @@ def no_enemy_movement():
     if not is_blocked(forward):
         return forward
 
+    around = path_toward((screen_width * 0.5, screen_height * 0.12))
+    if around is not None:
+        path_moves.append(around)
+        return around
     return random_safe_movement()
 
 
@@ -514,6 +524,24 @@ def positioned_movement():
     elif enemy_distance > near and not is_enemy_hittable(player_pos, enemy_coords, walls, "attack"):
         return path_move(enemy_coords)
     move = fight_movement(enemy_coords, near, far)
+    if move is not None:
+        path_moves.append(move)
+    return move
+
+def regroup_movement():
+    if not REGROUPING or ball_holder == "enemy" or player_health < retreat_health():
+        return None
+    reach = attack_range * 1.1
+    near = [e for e in enemy_brawler_data if get_distance(get_entity_pos(e), player_pos) < reach]
+    if len(near) < 2 or [m for m in teammate_data if get_distance(get_entity_pos(m), player_pos) < reach]:
+        return None
+    if ball_pos is not None and ball_holder is None:
+        theirs = min([get_distance(get_entity_pos(e), ball_pos) for e in near])
+        if get_distance(ball_pos, player_pos) < theirs * 0.8:
+            return None
+    if not LOW_AMMO and [e for e in near if get_entity_pos(e) == enemy_coords and (get_health(e) or 1.0) < 0.3]:
+        return None
+    move = fight_movement(enemy_coords, attack_range, attack_range * 1.4, True)
     if move is not None:
         path_moves.append(move)
     return move
@@ -705,7 +733,8 @@ else:
             else:
                 movement = move_toward(enemy_coords)
 
-        positioned = positioned_movement()
+        regrouped = regroup_movement()
+        positioned = regrouped or positioned_movement()
         if positioned is not None:
             movement = positioned
 
@@ -715,7 +744,7 @@ else:
         if (SURVIVING or CAMPING) and enemy_distance > attack_range * (0.7 if CAMPING else 1.0):
             movement = no_enemy_movement()
 
-        if ball_pos is not None and ball_holder != "teammate" and enemy_distance > safe_range * LEAVE_FOR_BALL and (not FIGHTING or enemy_distance > attack_range) and is_ball_worth_it():
+        if regrouped is None and ball_pos is not None and ball_holder != "teammate" and enemy_distance > safe_range * LEAVE_FOR_BALL and (not FIGHTING or enemy_distance > attack_range) and is_ball_worth_it():
             movement = ball_movement() or movement
 
         # Tratamento contra paredes quando em combate

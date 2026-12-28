@@ -1,10 +1,12 @@
 """Optional public match diagnostics, written as compressed JSONL in match_logs/default.
 
 Records contain match metadata, processed detections, movement and ability decisions,
-touch coordinates and send durations, and the final detected state. Disk I/O runs on
+health and ammo bars, touch coordinates and send durations, small gray pictures of the score and
+banner area every BANNER_INTERVAL_S, and the final detected state. Disk I/O runs on
 a background thread. Timestamps use time.perf_counter() unless explicitly named wall_time.
 """
 import atexit
+import base64
 import gzip
 import json
 import os
@@ -14,12 +16,16 @@ import threading
 import time
 from datetime import datetime, timezone
 
+import cv2
+
 from questpilot.utils import config_bool, load_toml_as_dict, resolve_project_path
 
 LOG_VERSION = 1
 # Frames in a non-match state before the recording is closed; the state checker can lag a little.
 END_AFTER_NON_MATCH_FRAMES = 3
 FLUSH_INTERVAL_S = 2.0
+# "Round lost!" and similar banners stay on screen for about 4 seconds.
+BANNER_INTERVAL_S = 2.0
 # No new recording once the folder holds this much (debug_settings match_logs_max_gb, 0 = no limit). Nothing is deleted.
 MAX_FOLDER_GB = 5.0
 
@@ -48,6 +54,7 @@ class MatchLogger:
         self.active = False
         self.frame_index = 0
         self.non_match_frames = 0
+        self._last_banner = 0.0
         self._queue = None
         self._thread = None
         if self.enabled:
@@ -143,6 +150,18 @@ class MatchLogger:
             fields["i"] = self.frame_index
             self.frame_index += 1
             self.log("frame", **fields)
+
+    def log_banner(self, frame):
+        now = time.perf_counter()
+        if not self.active or now - self._last_banner < BANNER_INTERVAL_S:
+            return
+        self._last_banner = now
+        height, width = frame.shape[:2]
+        area = frame[:round(height * 0.33), round(width * 0.275):round(width * 0.725)]
+        area = cv2.resize(cv2.cvtColor(area, cv2.COLOR_RGB2GRAY), (360, 148), interpolation=cv2.INTER_AREA)
+        saved, picture = cv2.imencode(".jpg", area, [cv2.IMWRITE_JPEG_QUALITY, 45])
+        if saved:
+            self.log("banner", t=now, jpg=base64.b64encode(picture).decode())
 
     @staticmethod
     def detections_with_conf(raw):

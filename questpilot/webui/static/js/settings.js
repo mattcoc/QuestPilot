@@ -1,6 +1,7 @@
 import { get, post, put, del, upload } from "./api.js";
 import { language, plural, setLanguage, t } from "./i18n.js";
 import { $, $$, attempt, confirmBox, dialog, esc, toast } from "./ui.js";
+import { offerTuning } from "./tuning.js";
 
 const toggle = (section, key, label, help, more) => ({ section, key, label, help, type: "checkbox", ...more });
 const num = (section, key, label, help, more) => ({ section, key, label, help, type: "number", ...more });
@@ -29,6 +30,7 @@ const PAGES = {
     styles: ["Play style", []],
     emulator: ["Emulator", [["", [
         num("general", "emulator_port", "Emulator port", "The ADB port. MuMuPlayer normally uses 16384.", { button: ["devices", "Find"] }),
+        text("general", "device_serial", "Tablet or phone", "Plays on a real Android device connected with a USB cable. Empty, it uses the emulator. The screen is set to 16:9 while the bot plays, then goes back.", { button: ["devices", "Find"] }),
         toggle("general", "mumu_capture", "Read the picture straight from MuMuPlayer", "Experimental. Sees the game about 30 ms earlier than the video. If it does not work, the bot goes back to the video by itself. MuMuPlayer only."),
         choice("general", "cpu_or_gpu", "Run the vision on", "Automatic tries CUDA, then DirectML, then the CPU. Needs a full restart.", [["auto", "Automatic"], ["gpu", "GPU"], ["cpu", "CPU"]]),
         text("general", "max_fps", "Frame limit", "A number, or auto."),
@@ -122,7 +124,8 @@ function styles() {
 
 function render() {
     const [, groups] = PAGES[page];
-    const extra = page === "emulator" ? `<h2>${t("Speed test")}</h2><p class="lead">${t("Measures how long it takes from an action to seeing it on screen. The bot must be stopped.")}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="benchmark">${t("Test the emulator")}</button></div>`
+    const extra = page === "emulator" ? `<h2>${t("Settings for this PC")}</h2><p class="lead">${t("Reads the components, tests how fast they run the vision and changes the settings to suit them. The bot must be stopped.")}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="tuning">${t("Adapt to this PC")}</button></div>
+            <h2>${t("Speed test")}</h2><p class="lead">${t("Measures how long it takes from an action to seeing it on screen. The bot must be stopped.")}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="benchmark">${t("Test the emulator")}</button></div>`
         : page === "advanced" ? `<h2>${t("Copy from another folder")}</h2><p class="lead">${t("Takes the settings from an older installation of PylaAI or QuestPilot. The bot must be stopped.")}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="import">${t("Copy settings")}</button></div>
             <h2>${t("Back to the initial values")}</h2><div class="actions">${RESETS.map(([key, label]) => `<button class="btn small" data-reset="${key}" data-label="${esc(label)}">${t(label)}</button>`).join("")}</div>` : "";
     root.innerHTML = `<h1>${t("Settings")}</h1><p class="notice" ${store.runtime.is_running ? "" : "hidden"}>${t("Most changes apply the next time the bot is started.")}</p>
@@ -156,23 +159,25 @@ async function save(input) {
 }
 
 function devices() {
-    dialog(t("Find the emulator"), `<p class="lead" data-status role="status"></p><div class="stack" data-list></div><div class="actions"><button class="btn" data-deep>${t("Search every port")}</button><button class="btn" data-close>${t("Close")}</button></div>`, (box) => {
+    dialog(t("Choose where to play"), `<p class="lead" data-status role="status"></p><div class="stack" data-list></div><div class="actions"><button class="btn" data-deep>${t("Search every port")}</button><button class="btn" data-close>${t("Close")}</button></div>`, (box) => {
         const status = $("[data-status]", box), deepButton = $("[data-deep]", box);
         const scan = async (deep) => {
             deepButton.disabled = true;
             status.textContent = t(deep ? "Searching every port. It can take a minute." : "Searching the usual ports.");
             try {
                 const found = await (deep ? post("/api/adb/devices/scan", { deep: true }) : get("/api/adb/devices"));
-                status.textContent = found.devices.length ? t("Choose the one running Brawl Stars.") : t("Nothing found. Open the emulator, turn on ADB debugging in its settings and try again.");
-                $("[data-list]", box).innerHTML = found.devices.map((d) => `<button class="btn" data-port="${d.port ?? ""}" ${d.port === null ? "disabled" : ""}>${esc(d.serial)}${d.port === found.selected_port ? ` (${t("In use")})` : ""}</button>`).join("");
+                status.textContent = found.devices.length ? t("Choose the one running Brawl Stars.") : t("Nothing found. Open the emulator, or connect the tablet or phone, turn on ADB or USB debugging and try again.");
+                $("[data-list]", box).innerHTML = found.devices.map((d) => d.ready === false ? `<p>${t("{name}: unlock it, allow USB debugging and search again.", { name: esc(d.serial) })}</p>`
+                    : `<button class="btn" data-choose="${esc(d.serial)}" data-port="${d.port ?? ""}">${d.port ? `${t("Emulator")} ${esc(d.serial)}` : esc(`${d.name || t("Tablet or phone")} (${d.serial})`)}${d.selected ? ` (${t("In use")})` : ""}</button>`).join("");
             } catch (error) { status.textContent = t(error.message); }
             deepButton.disabled = false;
         };
         deepButton.addEventListener("click", () => scan(true));
         $("[data-list]", box).addEventListener("click", (event) => attempt(async () => {
-            const port = event.target.closest("[data-port]")?.dataset.port;
-            if (!port) return;
-            store.settings.general = await put("/api/settings/general", { emulator_port: port });
+            const button = event.target.closest("[data-choose]");
+            if (!button) return;
+            const { port, choose } = button.dataset;
+            store.settings.general = await put("/api/settings/general", port ? { emulator_port: port, device_serial: "" } : { device_serial: choose });
             box.close();
             render();
             toast("Saved.");
@@ -242,7 +247,7 @@ async function click(button) {
         render();
         $(`[data-page="${next}"]`, root).focus();
     } else if (tool) {
-        ({ devices, benchmark, import: importSettings, style: () => $("#styleFile", root).click() })[tool]();
+        ({ devices, benchmark, tuning: () => offerTuning(store, render), import: importSettings, style: () => $("#styleFile", root).click() })[tool]();
     } else if (forget) {
         if (!await confirmBox(t("Delete “{name}”?", { name: t(label) }), t("You will have to enter it again to use it."), t("Delete"))) return;
         store.settings.webhook = await put("/api/settings/webhook", { [forget]: "", _clear_secrets: [forget] });

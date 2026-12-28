@@ -20,6 +20,8 @@ game_modes.json
 *.broken
 questpilot.log
 cfg/usage_stats.json
+cfg/pc_tuning.json
+cfg/screen_size.json
 cfg/seen_announcements.json
 cfg/instances_config.json
 /debug_frames

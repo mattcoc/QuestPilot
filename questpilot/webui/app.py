@@ -100,6 +100,13 @@ def _start_discord_bot_thread(app: Flask):
         discord_thread.start()
 
 
+def _restore_screens():
+    from questpilot.device import screen_size
+    if screen_size.pending():
+        from adbutils import adb
+        screen_size.restore_pending(adb)
+
+
 def create_app(pyla_main, start_discord_bot=False):
     app = Flask(
         __name__,
@@ -121,6 +128,7 @@ def create_app(pyla_main, start_discord_bot=False):
     app.config["discord_bot_lock"] = threading.Lock()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
     _configure_request_logging()
+    threading.Thread(target=_restore_screens, daemon=True, name="screen-size").start()
     updater.watch(lambda: data_service.get_settings_payload("general")["check_updates"])
 
     def _parsed_request_host():
@@ -327,10 +335,16 @@ def create_app(pyla_main, start_discord_bot=False):
         job = benchmark_job.get("job")
         return job is not None and job.running
 
+    def tuning_running():
+        job = benchmark_job.get("tuning")
+        return job is not None and job.running
+
     @app.post("/api/benchmark/start")
     def benchmark_start():
         if runtime_manager.get_status().get("is_running"):
             return jsonify({"ok": False, "message": "Stop QuestPilot before testing the emulator."}), 409
+        if tuning_running():
+            return jsonify({"ok": False, "message": "Wait for the PC test to finish."}), 409
         if not benchmark_running():
             from questpilot.device.benchmark import BenchmarkJob
             payload = request.get_json(silent=True) or {}
@@ -344,10 +358,31 @@ def create_app(pyla_main, start_discord_bot=False):
         job = benchmark_job.get("job")
         return jsonify({"ok": True, "benchmark": job.status() if job else None})
 
+    @app.post("/api/pc-tuning")
+    def pc_tuning_start():
+        from questpilot.device import pc_tuning
+        if (request.get_json(silent=True) or {}).get("agree") is not True:
+            pc_tuning.decline()
+            return jsonify({"ok": True, "tuning": None})
+        if runtime_manager.get_status().get("is_running") or benchmark_running():
+            return jsonify({"ok": False, "message": "Stop QuestPilot before testing the PC."}), 409
+        if not tuning_running():
+            benchmark_job["tuning"] = pc_tuning.TuningJob(data_service)
+        return jsonify({"ok": True, "tuning": benchmark_job["tuning"].status()})
+
+    @app.get("/api/pc-tuning")
+    def pc_tuning_status():
+        from questpilot.device import pc_tuning
+        job = benchmark_job.get("tuning")
+        return jsonify({"ok": True, "ask": pc_tuning.should_ask(), "tuning": job.status() if job else None})
+
     @app.post("/api/runtime/start")
     def runtime_start():
         if benchmark_running():
             return jsonify({"ok": False, "message": "Wait for the emulator test to finish before starting QuestPilot.",
+                            "runtime": runtime_manager.get_status()}), 409
+        if tuning_running():
+            return jsonify({"ok": False, "message": "Wait for the PC test to finish.",
                             "runtime": runtime_manager.get_status()}), 409
         result = runtime_manager.start_current_queue(discord_bot)
         if result.get("ok"):

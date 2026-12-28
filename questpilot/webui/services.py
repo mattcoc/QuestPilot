@@ -65,6 +65,7 @@ class WebDataService:
         "cpu_or_gpu": ("cpu_or_gpu", "auto"),
         "brawl_stars_package": ("str", "com.supercell.brawlstars"),
         "emulator_port": ("int", 5037),
+        "device_serial": ("str", ""),
         "mumu_capture": ("bool", False),
         "trophies_multiplier": ("int", 1),
         "auto_load_queue_on_startup": ("bool", True),
@@ -1102,10 +1103,12 @@ class WebDataService:
             self._adb_scan_lock.release()
 
     def _scan_adb_devices_unlocked(self, deep=False):
-        from questpilot.device.window_controller import adb, online_devices, adb_device_port_sort_key
+        from questpilot.device.window_controller import adb, online_devices, adb_device_port_sort_key, is_emulator
+        from questpilot.device.screen_size import restore_pending
         from concurrent.futures import ThreadPoolExecutor
         import socket
-        configured = int(self.get_settings_payload("general")["emulator_port"])
+        general = self.get_settings_payload("general")
+        configured, chosen = int(general["emulator_port"]), general["device_serial"]
         candidates = list(dict.fromkeys([configured, 5137, 5555, 7555, 5635, 62001, 62025, 62026,
                                         7556, 7565, 16416] + list(range(5556, 5566)) +
                                        list(range(5565, 5756, 10)) + list(range(16384, 16415))))
@@ -1126,8 +1129,23 @@ class WebDataService:
                 pass
         with ThreadPoolExecutor(max_workers=32) as pool:
             list(pool.map(connect, candidates))
+        if not self.runtime_manager.get_status()["is_running"]:
+            restore_pending(adb)
         devices = []
         for device in sorted(online_devices(), key=adb_device_port_sort_key):
-            port = adb_device_port_sort_key(device)[0]
-            devices.append({"serial": device.serial, "port": None if port == float("inf") else port})
-        return {"ok": True, "devices": devices, "selected_port": configured, "was_deep": deep}
+            if is_emulator(device.serial):
+                port = adb_device_port_sort_key(device)[0]
+                devices.append({"serial": device.serial, "port": port, "selected": not chosen and port == configured})
+        for info in adb.list():
+            if not is_emulator(info.serial) and info.state in ("device", "unauthorized"):
+                ready = info.state == "device"
+                devices.append({"serial": info.serial, "port": None, "ready": ready, "selected": info.serial == chosen,
+                                "name": self._device_name(adb, info.serial) if ready else ""})
+        return {"ok": True, "devices": devices, "was_deep": deep}
+
+    @staticmethod
+    def _device_name(adb, serial):
+        try:
+            return adb.device(serial=serial).shell("getprop ro.product.model", timeout=3).strip()
+        except Exception:
+            return ""

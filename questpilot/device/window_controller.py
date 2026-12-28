@@ -6,7 +6,7 @@ import threading
 import time
 
 import cv2
-from questpilot.device import scrcpy
+from questpilot.device import scrcpy, screen_size
 from adbutils import adb, AdbDevice
 from questpilot.device.debug_view import DebugViewPublisher
 from questpilot.utils import config_bool, load_toml_as_dict, save_dict_as_toml, invalidate_toml_cache
@@ -59,7 +59,35 @@ def adb_device_port_sort_key(device: AdbDevice) -> tuple[float, int, str]:
     return float("inf"), 2, serial
 
 
+class DeviceNotReady(ConnectionError):
+    """The tablet or phone chosen in the settings cannot be used now. Another device never takes its place."""
+
+
+def is_emulator(serial):
+    return serial.startswith(("127.0.0.1:", "emulator-"))
+
+
+def chosen_serial():
+    return str(load_toml_as_dict("cfg/general_config.toml").get("device_serial") or "").strip()
+
+
+def chosen_device(serial) -> AdbDevice:
+    if ":" in serial:
+        try:
+            adb.connect(serial, timeout=5)
+        except Exception:
+            pass
+    state = {info.serial: info.state for info in adb.list()}.get(serial)
+    if state == "unauthorized":
+        raise DeviceNotReady("Unlock the tablet or phone and allow USB debugging, then start again.")
+    if state != "device":
+        raise DeviceNotReady("The tablet or phone in the settings is not connected. Check the cable or choose another device.")
+    return adb.device(serial=serial)
+
+
 def discover_device(verbose: bool = False) -> AdbDevice:
+    if serial := chosen_serial():
+        return chosen_device(serial)
     preferred_port = load_toml_as_dict("cfg/general_config.toml").get("emulator_port")
 
     def _safe_connect(port: int):
@@ -117,11 +145,13 @@ def discover_device(verbose: bool = False) -> AdbDevice:
     return chosen
 
 FAST_FRAME_SECONDS = 0.25
+LANDSCAPE_SECONDS = 40
 
 
 class WindowController:
     match_logger = None
     closed = False
+    real_device = False
 
     def __init__(self, max_fps="auto"):
         self.scale_factor = None
@@ -141,6 +171,8 @@ class WindowController:
         try:
             self.device = discover_device(verbose=self.verbose_debug)
             print(f"Connected to device: {self.device.serial}")
+            self.real_device = bool(chosen_serial())
+            resized = self.real_device and screen_size.fit(self.device)
 
             self.frame_lock = threading.Lock()
             # Notified with each new frame (wait_for_new_frame); shares frame_lock.
@@ -148,7 +180,7 @@ class WindowController:
             self.last_frame_received_at = 0.0
             self.fast_capture, self.fast_frame_at = None, 0.0
             self.max_fps = max_fps
-            self.scrcpy_client = scrcpy.Client(device=self.device, max_width=0, bitrate=10000000) if self.max_fps == "auto" else scrcpy.Client(device=self.device, max_width=0, bitrate=10000000, max_fps=self.max_fps)
+            self.scrcpy_client = self.new_scrcpy_client()
             self.last_frame = None
             self.last_frame_time = 0.0
             self.last_joystick_pos = (None, None)
@@ -164,7 +196,12 @@ class WindowController:
             atexit.register(self.close)
             print("Scrcpy client started successfully.")
             self.start_fast_capture()
+            if self.real_device:
+                self.open_on_device(resized)
 
+        except DeviceNotReady:
+            self.close()
+            raise
         except Exception:
             self.close()
             raise Exception(f"Error during ADB/scrcpy initialization\nFailed to connect to the emulator/device.\nMake sure you have ADB enabled in your emulator settings. If you don't know how, check https://vimeo.com/1174882529?fl=pl&fe=s.\n if it still doesn't work, check https://discord.com/channels/1205263029269438574/1227618442073342002/1499331741838610433 to try fixing it.")
@@ -172,9 +209,27 @@ class WindowController:
         self.PID_JOYSTICK = 1
         self.PID_ATTACK = 2
 
+    def open_on_device(self, resized):
+        """A tablet can be upright or on another app: the first picture sets where to press, so it must be the game's."""
+        if "INJECT_EVENTS" in self.device.shell("input keyevent 0", timeout=10):
+            raise DeviceNotReady("The tablet or phone blocks touches from the PC. In its developer options turn on USB debugging (Security settings), then start again.")
+        if resized or not self.is_brawl_stars_running():
+            self.restart_brawl_stars()
+        deadline = time.time() + LANDSCAPE_SECONDS
+        while time.time() < deadline:
+            frame, _ = self.get_latest_frame()
+            if frame is not None and frame.shape[1] > frame.shape[0]:
+                return
+            time.sleep(0.2)
+        raise DeviceNotReady("Brawl Stars did not open on the tablet or phone. Open it there, in the lobby, then start again.")
+
+    def new_scrcpy_client(self):
+        limit = {} if self.max_fps == "auto" else {"max_fps": self.max_fps}
+        return scrcpy.Client(device=self.device, max_width=0, bitrate=10000000, **limit)
+
     def start_fast_capture(self):
         general = load_toml_as_dict("cfg/general_config.toml")
-        if not config_bool(general.get("mumu_capture"), False):
+        if self.real_device or not config_bool(general.get("mumu_capture"), False):
             return
         try:
             from questpilot.device.mumu_capture import MumuCapture
@@ -269,7 +324,7 @@ class WindowController:
                     continue
 
             try:
-                self.scrcpy_client = scrcpy.Client(device=self.device, max_width=0, bitrate=10000000) if self.max_fps == "auto" else scrcpy.Client(device=self.device, max_width=0, bitrate=10000000, max_fps=self.max_fps)
+                self.scrcpy_client = self.new_scrcpy_client()
                 self.scrcpy_client.add_listener(scrcpy.EVENT_FRAME, self.on_scrcpy_frame)
                 self.scrcpy_client.start(threaded=True)
             except Exception as e:
@@ -568,6 +623,8 @@ class WindowController:
             self.fast_capture.stop()
         if getattr(self, "scrcpy_client", None):
             self.stop_scrcpy_with_timeout()
+        if self.real_device:
+            screen_size.restore(self.device)
 
     def stop_scrcpy_with_timeout(self, timeout=2.0):
         def stop_client():

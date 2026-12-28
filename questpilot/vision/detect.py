@@ -224,8 +224,10 @@ def _postprocess_raw(raw_output, conf_tresh=0.6, iou_thresh=0.6, end2end=False):
 class Detect:
     keypoint_shape = ()
 
-    def __init__(self, model_path, ignore_classes=None, classes=None, input_size=(640, 640), tile_size=54):
-        threads_to_use = load_toml_as_dict("cfg/general_config.toml")['used_threads']
+    def __init__(self, model_path, ignore_classes=None, classes=None, input_size=(640, 640), tile_size=54,
+                 device=None, threads=None):
+        """device and threads replace the settings (cpu_or_gpu, used_threads) when the PC is being measured."""
+        threads_to_use = threads or ("auto" if device else load_toml_as_dict("cfg/general_config.toml")['used_threads'])
 
         def get_optimal_threads(max_limit=6):
             threads = os.cpu_count() or 1
@@ -237,7 +239,7 @@ class Detect:
         # Keep OpenCV's shared pool separate from ONNX inference threads.
         cv2.setNumThreads(max(1, int(os.environ.get("PYLA_OPENCV_THREADS", min(self.optimal_threads_amount, 4)))))
         self.preferred_device = str(
-            load_toml_as_dict("cfg/general_config.toml").get("cpu_or_gpu", "auto") or "auto"
+            device or load_toml_as_dict("cfg/general_config.toml").get("cpu_or_gpu", "auto") or "auto"
         ).strip().lower()
         self.model_path = model_path
         self.classes = classes
