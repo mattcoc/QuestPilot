@@ -11,6 +11,7 @@ PLACES = {"ranked": "in Ranked", "team": "in a team", "friends": "with friends",
 SKIPPED = {"mode": "for another game mode", "social": "for Ranked, teams or friends", "pass": "need the Brawl Pass",
            "unreadable": "not readable"}
 STATES = {"running": "QuestPilot is running", "pausing": "Pausing after this match", "paused": "QuestPilot is paused",
+          "waiting": "QuestPilot is on a break and goes on by itself",
           "stopping": "QuestPilot is stopping", "error": "QuestPilot stopped with an error", "idle": "QuestPilot is stopped"}
 MILESTONE = 100
 GOALS = {"trophies": "trophies", "wins": "wins", "win_streak": "wins in a row"}

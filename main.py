@@ -160,6 +160,7 @@ import socket
 import threading
 import time
 from questpilot.ball_model import download_ball_model
+from questpilot import playstyle_options
 from questpilot.match.lobby_automation import LobbyAutomation
 from questpilot.match.play import Play
 from questpilot.match.stage_manager import StageManager
@@ -237,6 +238,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             self.playstyle = current_playstyle
             self.playstyle_info, pyla_code = load_pyla_script(current_playstyle)
             self.Play = Play(*self.load_models(), self.window_controller, pyla_code)
+            self.Play.options = playstyle_options.values(current_playstyle, self.playstyle_info)
             self.Time_management = TimeManagement()
             self.lobby_automator = LobbyAutomation(self.window_controller)
             self.runtime_control = runtime_control
@@ -287,6 +289,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                             and normalize_brawler_filename(item["brawler"]) == playing), None)
                       or load_toml_as_dict("cfg/bot_config.toml").get("current_playstyle", "default_up.pyla"))
             if wanted == self.playstyle:
+                self.Play.options = playstyle_options.values(wanted, self.playstyle_info)
                 return
             self.playstyle = wanted
             info, pyla_code = load_pyla_script(wanted)
@@ -295,6 +298,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                 return
             self.playstyle_info = self.Stage_manager.playstyle_info = info
             self.Play.use_script(pyla_code)
+            self.Play.options = playstyle_options.values(wanted, info)
             self.Stage_manager.coach.style = info.get("name", "")
             self.Stage_manager.coach.tunable = "tuning" in pyla_code
             print(f"Play style: {info.get('name') or wanted}.")
@@ -337,6 +341,22 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
         def should_pause(self):
             return bool(self.runtime_control and self.runtime_control.should_pause())
 
+        def should_rest(self):
+            return bool(self.runtime_control and self.runtime_control.should_rest())
+
+        def reconnect_or_restart(self):
+            """Get the picture back: connect again, else restart the emulator, else the game."""
+            if self.window_controller.reconnect_scrcpy():
+                return
+            if self.window_controller.restart_emulator():
+                now = time.time()
+                self.time_since_checked_if_brawl_stars_crashed = now
+                self.Play.time_since_detections.update(player=now, enemy=now)
+                self.frozen_screen_watch.reset()
+                return
+            print("Reconnect failed -- restarting Brawl Stars")
+            self.restart_brawl_stars()
+
         def sleep_interruptible(self, duration, allow_pause=True, poll_interval=0.1):
             end_time = time.time() + duration
             while time.time() < end_time:
@@ -348,7 +368,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             return None
 
         def stop_gracefully(self):
-            cprint("Stop requested from UI - shutting down gracefully", "#AAE5A4")
+            cprint("Shutting down gracefully", "#AAE5A4")
             self.stop_state_checker()
             self.window_controller.release_movement()
             self.window_controller.close()
@@ -508,9 +528,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             self.dead_checks = 0 if running else self.dead_checks + 1
             if error is not None:
                 print("There was an error checking if Brawl Stars is running. Attempting to reconnect scrcpy...")
-                if not self.window_controller.reconnect_scrcpy():
-                    print("Reconnect failed -- restarting Brawl Stars")
-                    self.restart_brawl_stars()
+                self.reconnect_or_restart()
             elif not is_brawl_stars:
                 print(f"Brawl stars has crashed, {opened_app} is the app opened ! Restarting...")
                 self.window_controller.open_brawl_stars()
@@ -530,8 +548,11 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                 self.runtime_control.mark_running()
 
             while True:
+                if self.runtime_control and self.runtime_control.must_rest():
+                    self.stop_gracefully()
+                    break
                 if self.get_latest_state() == "lobby":
-                    if self.should_stop():
+                    if self.should_stop() or self.should_rest():
                         self.stop_gracefully()
                         break
 
@@ -593,9 +614,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                     self.Play.window_controller.release_movement()
                     if stale_age > 30:
                         print(f"Scrcpy feed stale for {stale_age:.0f}s -- attempting reconnect")
-                        if not self.window_controller.reconnect_scrcpy():
-                            print("Reconnect failed -- restarting Brawl Stars")
-                            self.restart_brawl_stars()
+                        self.reconnect_or_restart()
                     else:
                         print("Stale frame detected -- pausing actions until feed resumes")
                         if self.sleep_interruptible(1) == "stop":

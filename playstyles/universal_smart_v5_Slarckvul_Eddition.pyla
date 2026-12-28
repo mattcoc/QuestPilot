@@ -1,4 +1,4 @@
-{"name": "Slarckvul RUSH mode - Aggressive", "description": "Feita para Obliterar, Boa pra brawlers com muito dano e com time to kill rapido", "brawlers": ["all"], "gamemodes": ["all"], "author": "Slarck-Steam", "date": "2026-05-11"}
+{"name": "Slarckvul RUSH mode - Aggressive", "description": "Feita para Obliterar, Boa pra brawlers com muito dano e com time to kill rapido", "brawlers": ["all"], "gamemodes": ["all"], "author": "Slarck-Steam", "date": "2026-05-11", "options": [{"key": "hidden_enemies", "type": "toggle", "label": "Remember hidden enemies", "default": true, "help": "Keeps away for a few seconds from enemies that vanished into a bush."}]}
 
 # ═══════════════════════════════════════════════════════
 #  SETUP
@@ -771,6 +771,12 @@ if movement is None:
 if ball_holder != "me" and anti_gas_movement is None and enemy_coords is not None:
     if player_health < retreat_health() and enemy_distance < attack_range * 1.1:
         movement = retreat_movement()
+
+if options["hidden_enemies"] and enemy_coords is None and ball_pos is None and anti_gas_movement is None and not FIGHTING:
+    around = avoid_hidden_enemies(movement, min(attack_range * 0.7, TILE_SIZE * 4))
+    if around != movement:
+        movement = around
+        path_moves.append(around)
 
 if ball_holder != "me":
     movement = get_dodge_movement(movement) or movement

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
+from questpilot.match.learned_aim import HISTORY_SECONDS, LearnedAim
 from questpilot.vision.detect import Detect
 
 BALL_MODEL = "./models/gamemodeElements.onnx"
@@ -322,7 +323,9 @@ class EnemySense:
     WINDOW = 0.3
     MAX_TILES_PER_SECOND = 3.8
 
-    def __init__(self):
+    def __init__(self, learned=False):
+        self.learned = LearnedAim() if learned else None
+        self.keep = HISTORY_SECONDS if learned else self.WINDOW
         self.reset()
 
     def reset(self):
@@ -334,7 +337,7 @@ class EnemySense:
             self.reset()
 
         def moved(points):
-            return [(t, motion[:2, :2] @ p + motion[:2, 2]) for t, p in points if now - t < self.WINDOW]
+            return [(t, motion[:2, :2] @ p + motion[:2, 2]) for t, p in points if now - t < self.keep]
 
         self.player = moved(self.player) + [(now, np.array(player) / scale)]
         tracks = [track for track in map(moved, self.tracks) if track]
@@ -350,6 +353,7 @@ class EnemySense:
         self.tracks = tracks + [[(now, point)] for j, point in enumerate(fresh) if j not in used_points]
 
     def velocity(self, points, scale, tile):
+        points = [point for point in points if points[-1][0] - point[0] < self.WINDOW]
         if len(points) < 4 or points[-1][0] - points[0][0] < 0.1:
             return 0.0, 0.0
         times = np.array([t for t, _ in points])
@@ -362,15 +366,24 @@ class EnemySense:
             speed = speed * limit / size
         return float(speed[0]), float(speed[1])
 
-    def velocity_at(self, target, scale, tile):
-        """Velocity in px/s of the brawler standing on target, or None when nobody is followed there."""
+    def track_at(self, target, scale):
         spot = np.array(target) / scale
         track = min(self.tracks, key=lambda t: float(np.hypot(*(t[-1][1] - spot))), default=None)
-        if track is None or np.hypot(*(track[-1][1] - spot)) > 6:
-            return None
-        return self.velocity(track, scale, tile)
+        return None if track is None or np.hypot(*(track[-1][1] - spot)) > 6 else track
 
-    def aim_point(self, target, origin, shot_speed, scale, tile, longest):
+    def velocity_at(self, target, scale, tile):
+        """Velocity in px/s of the brawler standing on target, or None when nobody is followed there."""
+        track = self.track_at(target, scale)
+        return None if track is None else self.velocity(track, scale, tile)
+
+    def learned_offset(self, target, origin, shot_speed, scale, tile, longest, walls):
+        track = self.track_at(target, scale) if self.learned else None
+        if track is None or track[-1][0] != self.player[-1][0]:
+            return None
+        seconds = AIM_DELAY + min(longest, math.dist(origin, target) / shot_speed)
+        return self.learned.offset([(t, p * scale) for t, p in track], [(t, p * scale) for t, p in self.player], seconds, walls, tile)
+
+    def aim_point(self, target, origin, shot_speed, scale, tile, longest, walls=()):
         """(point to aim at, where the shot leaves from): the target's position when the shot gets there.
         shot_speed is in px/s; longest limits the prediction in seconds."""
         velocity = self.velocity_at(target, scale, tile)
@@ -380,6 +393,9 @@ class EnemySense:
         px, py = self.velocity(self.player, scale, tile)
         start = origin[0] + px * AIM_DELAY, origin[1] + py * AIM_DELAY
         x, y = target
+        offset = self.learned_offset(target, origin, shot_speed, scale, tile, longest, walls)
+        if offset is not None:
+            return (x + float(offset[0]), y + float(offset[1])), start
         for _ in range(3):
             seconds = AIM_DELAY + min(longest, math.dist(start, (x, y)) / shot_speed)
             x, y = target[0] + vx * seconds * LEAD, target[1] + vy * seconds * LEAD

@@ -23,16 +23,20 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 - Choose **Trophies** instead of **Quests** on the main page, even during a match: the bot leaves the quests alone and plays your list, each brawler until its goal: trophies, wins or wins in a row.
 - Gives a brawler its own play style, if you choose one, and takes changes to the list while it plays.
 - Reads the trophies of the selected brawler in the lobby. With your own key for the official Brawl Stars API it can also fill the list with every brawler below a goal.
+- Can move a brawler to the end of your list after a number of losses in a row, and play the next one.
 - Selects the brawler again when the lobby shows trophies that are not its own and, if it may change game mode, goes back to a mode it knows when the event changes.
 
 **Playing for the goal**
 - To win, it goes for the ball, escorts it and targets weak enemies. For damage and defeats it keeps fighting. To heal, it stays with the team.
-- Aims ahead of moving enemies, using the speed of each brawler's shots.
+- Aims ahead of moving enemies, using the speed of each brawler's shots. An experimental setting lets a small neural network, trained on recorded matches, guess where they are going.
 - Dodges by looking at every shot coming in and moving where none of them hits.
 - With the ball, shoots at the side of the goal the enemies cover least, or passes to a free teammate further ahead.
 - Aims the Super to suit the brawler: turrets in front, healing on the teammate, Piper jumps away from the enemy.
 - Walks around ground that hurts and uses healing pads when badly hurt.
 - In Showdown, breaks boxes and collects power cubes, looks for its teammates and does not follow one that stands still. It can also stay hidden in the bushes.
+- Remembers for a few seconds the enemies that vanished into a bush, and keeps away from them.
+- Turns the joystick smoothly instead of making it jump. Dodging and leaving danger stay immediate.
+- If you want, sends emotes and spins when no enemy is around.
 - Backs off when it is out of ammo, unless the brawler fights up close.
 - With ranged brawlers, watches every enemy in a fight, keeps its distance and moves towards teammates when outnumbered. This is new and still being measured: the coach compares it with the simpler movement on your own matches.
 
@@ -41,12 +45,18 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 - Tries small changes to the play style, one at a time and in half of the matches, and keeps one only if it does clearly better after 30 matches each way.
 - Never edits code. Turning it off restores the original play style.
 
+**Schedule**
+- Plays by itself at the hours and days you choose, or in turns of play and rest. The match in progress is finished before a break.
+- During a break it waits in the lobby, closes Brawl Stars or closes MuMuPlayer, and opens it again for the next turn. The PC does not go to sleep meanwhile.
+
 **Remote control**
 - Telegram and Discord messages when a quest is completed, a goal is reached or a brawler gains another 100 trophies, and commands to follow the bot and change your list from your phone.
 - A web interface with quests, Brawl Pass progress, live game screen, history, log and settings, in English and Italian.
 
 **Recovery**
 - Restarts Brawl Stars when it closes, freezes or stays on a reward that does not open, and closes the Android notification panel if it covers the game.
+- Restarts MuMuPlayer when it stops answering and connecting again is not enough.
+- Reads the screen again before every touch while it opens presents, and gets through the Mega Quests screen.
 
 ## What it does not do
 
@@ -95,6 +105,9 @@ On NVIDIA, the setup can also use CUDA. To update, run `git pull`. `tools/build.
 3. In **Settings > Emulator**, find your emulator port.
 4. In **Brawlers**, add at least one brawler. It is used when no quest asks for a specific one.
 5. Choose **Quests** or **Trophies** on the main page and press **Start**.
+6. To play only at some hours, set them in **Settings > Schedule** and leave QuestPilot open after pressing **Start**.
+
+Some play styles have options of their own, in **Settings > Play style**. To add options to yours, see [the reference](docs/playstyle_reference.py).
 
 | Flag | Effect |
 | --- | --- |
@@ -151,7 +164,7 @@ main.py            starts everything and runs the main loop
 setup.py           installs the requirements
 cfg/               settings
 images/            pictures the bot looks for on the screen, and brawler portraits
-models/            detection models
+models/            detection models and the learned aim
 playstyles/        play styles, editable without touching the bot
 docs/              reference of the functions a play style can use
 tools/             scripts for developers
@@ -174,7 +187,7 @@ QuestPilot is a modified version of [PylaAI](https://github.com/PylaAI/PylaAI) v
 - **PylaAI contributors**: Maayan080, simonrejzek, bocchi-the-cat, Ariko842, Nauwk07, aetherwtff, fazelukario, k00shi, mydd7, Elpo55
 - **Detection models**: [AngelFireLA](https://github.com/AngelFireLA/BrawlStarsBotMaking)
 
-**Changes from PylaAI**: quest reading and selection, goal-based play, ball play, aiming, dodging, coach, online statistics, new interface and new Telegram and Discord commands.
+**Changes from PylaAI**: quest reading and selection, goal-based play, ball play, aiming, dodging, coach, online statistics, new interface and new Telegram and Discord commands. The Showdown trophy tables, the reading of the Showdown place, the emotes and the play style check come from PylaAI v0.8.24.
 
 ## License
 

@@ -323,13 +323,14 @@ def update_missing_brawlers_info(brawlers):
 
 def get_brawler_info(brawler_name):
     url = f'https://{api_base_url}/get_brawler_info'  # Adjust the URL if necessary
-    response = requests.post(url, json={'brawler_name': brawler_name}, timeout=15)
-    if response.status_code == 200:
-        data = response.json()
-        return data.get('info', [])
-    else:
+    try:
+        response = requests.post(url, json={'brawler_name': brawler_name}, timeout=5)
+        if response.status_code == 200:
+            return response.json().get('info', [])
         print(f"Error fetching info for '{brawler_name}': {response.status_code} - {response.text}")
-        return None
+    except (requests.RequestException, ValueError) as e:
+        print(f"Connection error fetching info for '{brawler_name}': {type(e).__name__}")
+    return None
 
 
 def save_brawler_icon(brawler_name):
@@ -337,27 +338,30 @@ def save_brawler_icon(brawler_name):
     brawler_name_clean = brawler_name.lower().replace(' ', '').replace('-', '').replace('.', '').replace('&',
                                                                                                          '')
     brawlers_url = "https://api.brawlapi.com/v1/brawlers"
-    response = requests.get(brawlers_url, timeout=15)
-    if response.status_code != 200:
-        print(f"Failed to fetch brawlers from API: {response.status_code}")
+    try:
+        response = requests.get(brawlers_url, timeout=5)
+        response.raise_for_status()
+        brawlers_data = response.json()['list']
+    except (requests.RequestException, ValueError, KeyError) as e:
+        print(f"Failed to fetch brawlers from API: {type(e).__name__}")
         return
-    brawlers_data = response.json()['list']
 
     # Find the brawler in the API data
     for brawler_obj in brawlers_data:
         api_brawler_name = brawler_obj['name'].lower().replace(' ', '').replace('-', '').replace('.', '').replace('&', '')
         if api_brawler_name == brawler_name_clean:
             icon_url = brawler_obj['imageUrl2']
-            img_response = requests.get(icon_url, timeout=15)
-            if img_response.status_code == 200:
+            try:
+                img_response = requests.get(icon_url, timeout=5)
+                img_response.raise_for_status()
                 image = Image.open(BytesIO(img_response.content))
                 safe_name = os.path.basename(brawler_name_clean).replace('/', '').replace('\\', '')
                 icon_path = PROJECT_ROOT / "images" / "brawlers" / f"{safe_name}.png"
                 icon_path.parent.mkdir(parents=True, exist_ok=True)
                 image.save(str(icon_path))
                 print(f"Saved icon for brawler '{brawler_name}'")
-            else:
-                print(f"Failed to download icon for '{brawler_name}'")
+            except (requests.RequestException, OSError) as e:
+                print(f"Failed to download icon for '{brawler_name}': {type(e).__name__}")
             return
     print(f"Icon not found for brawler '{brawler_name}'")
 
@@ -368,12 +372,13 @@ DOWNLOAD_URL = "https://pyla-ai.angelfirela.dev/download"
 
 def get_latest_version():
     url = f'https://{api_base_url}/check_version'
-    response = requests.get(url, timeout=15)
-    if response.status_code == 200:
-        data = response.json()
-        return data.get('version', '')
-    else:
-        return None
+    try:
+        response = requests.get(url, timeout=3)
+        if response.status_code == 200:
+            return response.json().get('version', '')
+    except (requests.RequestException, ValueError):
+        pass
+    return None
 
 
 def get_announcements():
@@ -521,26 +526,34 @@ def _send_message(message, screenshot) -> None:
             print(f"Error sending Telegram notification: {type(e).__name__}")
 
 
+DEFAULT_DISCORD_LINK = "https://discord.gg/xUusk3fw4A"
+_discord_link = None
+
+
 def get_discord_link():
-    if api_base_url == "localhost":
-        return "https://discord.gg/xUusk3fw4A"
-    url = f'https://{api_base_url}/get_discord_link'
-    response = requests.get(url, timeout=15)
-    if response.status_code == 200:
-        data = response.json()
-        return data.get('link', '')
-    else:
-        return None
+    """Asked once: QuestPilot must start, and its page load, while the API is down."""
+    global _discord_link
+    if _discord_link is None:
+        _discord_link = DEFAULT_DISCORD_LINK
+        if api_base_url != "localhost":
+            try:
+                response = requests.get(f'https://{api_base_url}/get_discord_link', timeout=3)
+                if response.status_code == 200:
+                    _discord_link = response.json().get('link') or DEFAULT_DISCORD_LINK
+            except (requests.RequestException, ValueError):
+                pass
+    return _discord_link
 
 
 def get_online_wall_model_hash():
     url = f'https://{api_base_url}/get_wall_model_hash'
-    response = requests.get(url, timeout=15)
-    if response.status_code == 200:
-        data = response.json()
-        return data.get('hash', '')
-    else:
-        return None
+    try:
+        response = requests.get(url, timeout=5)
+        if response.status_code == 200:
+            return response.json().get('hash', '')
+    except (requests.RequestException, ValueError):
+        pass
+    return None
 
 
 def calculate_sha256(file_path):
@@ -563,13 +576,17 @@ def current_wall_model_is_latest() -> bool:
         return False
     local_hash = calculate_sha256("models/tileDetector.onnx")
     online_hash = get_online_wall_model_hash()
-    return local_hash == online_hash
+    return online_hash is None or local_hash == online_hash
 
 
 def get_latest_wall_model_file():
     #download the new model to replace the current file and also updates the tile list
     url = f'https://{api_base_url}/get_wall_model_file'
-    response = requests.get(url, timeout=60)
+    try:
+        response = requests.get(url, timeout=60)
+    except requests.RequestException as e:
+        print(f"Failed to download the latest wall model: {type(e).__name__}")
+        return
     if response.status_code == 200:
         with open("./models/tileDetector.onnx", "wb") as file:
             file.write(response.content)
@@ -580,12 +597,13 @@ def get_latest_wall_model_file():
 
 def get_latest_wall_model_classes():
     url = f'https://{api_base_url}/get_wall_model_classes'
-    response = requests.get(url, timeout=15)
-    if response.status_code == 200:
-        data = response.json()
-        return data.get('classes', [])
-    else:
-        return None
+    try:
+        response = requests.get(url, timeout=5)
+        if response.status_code == 200:
+            return response.json().get('classes', [])
+    except (requests.RequestException, ValueError):
+        pass
+    return None
 
 
 def update_wall_model_classes():
@@ -667,31 +685,7 @@ SAFE_GLOBALS = {
 
 
 
-import ast
-
-def is_safe_ast(code_str):
-    try:
-        tree = ast.parse(code_str)
-    except SyntaxError as e:
-        return False, f"Syntax Error: {e}"
-
-    for node in ast.walk(tree):
-        # 1. Block access to any attributes starting with underscore (e.g. __class__)
-        if isinstance(node, ast.Attribute):
-            if node.attr.startswith('_'):
-                return False, f"Access to private/dunder attribute '{node.attr}' is forbidden."
-        
-        # 2. Block imports of any kind inside the script
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            return False, "Imports are not allowed in playstyle scripts."
-            
-        # 3. Block calling of eval, exec, compile, etc.
-        if isinstance(node, ast.Name):
-            if node.id in {'exec', 'eval', 'compile', 'getattr', 'setattr', 'delattr', '__import__', 'open', 'globals', 'locals', 'vars', 'breakpoint'}:
-                return False, f"Call to '{node.id}' is forbidden."
-
-
-    return True, None
+from questpilot.playstyle_sandbox import is_safe_ast
 
 
 def interpret_pyla_code(pyla_code, context):
@@ -717,6 +711,14 @@ def interpret_pyla_code(pyla_code, context):
         return None, safe_globals
 
     return safe_globals.get('movement', None), safe_globals
+
+
+def compile_playstyle(code, filename="<pyla_script>"):
+    """The compiled script; ValueError or SyntaxError with why it is refused."""
+    is_safe, error = is_safe_ast(code)
+    if not is_safe:
+        raise ValueError(error)
+    return compile(code, filename, "exec")
 
 
 def load_pyla_script(filename):

@@ -95,6 +95,9 @@ function now(store) {
         text = doQuests
             ? t(settings.bot.change_mode ? "Open Brawl Stars in the lobby, in English. The bot reads the quests and picks the mode and the brawler for each." : "Open Brawl Stars in the lobby, in English, with the mode you want to play. The bot reads the quests and picks the brawler for each.")
             : t(store.modes?.choice === "lobby" ? "Open Brawl Stars in the lobby, in English, with the mode you want to play. The bot plays your list and changes brawler when a goal is reached." : "Open Brawl Stars in the lobby, in English. The bot plays your list and changes brawler when a goal is reached.");
+    } else if (runtime.state === "waiting") {
+        heading = t("On a break");
+        text = t("Goes on by itself: {time}.", { time: new Date(runtime.break_until * 1000).toLocaleString(language, { weekday: "long", hour: "2-digit", minute: "2-digit" }) });
     } else {
         heading = title(name);
         text = !doQuests ? `${goalText(queue[0])}${store.modes?.choice !== "lobby" && store.modes?.names[store.modes.playing] ? ` · ${store.modes.names[store.modes.playing]}` : ""} · ${t("Playing to win")}`

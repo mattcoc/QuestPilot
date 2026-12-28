@@ -204,6 +204,50 @@ def fight_movement(target: Tuple[float, float], near: float, far: float, cover: 
     return None
 
 
+def hidden_enemies() -> List[dict]:
+    """Enemies that vanished into a bush in the last seconds and are probably still there, the nearest first:
+    [{"point": (x, y), "distance": pixels from the player, "age": seconds since it was seen}]."""
+    return []
+
+
+def avoid_hidden_enemies(movement: Tuple[float, float], keep: float) -> Tuple[float, float]:
+    """movement, changed when it leads within keep pixels of a hidden enemy: around it, or away when already closer."""
+    return movement
+
+
+def is_in_bush(point: Tuple[float, float]) -> bool:
+    """Whether a point of the screen is inside a bush."""
+    return False
+
+
+def nearest_bush(point: Tuple[float, float]) -> Tuple[Optional[Tuple[float, float]], Optional[float]]:
+    """(center of the nearest bush, its distance in pixels), or (None, None) when no bush is visible."""
+    return None, None
+
+
+def escape_poison_gas() -> Optional[Tuple[float, float]]:
+    """Movement away from the poison gas and around the walls. None when there is no gas near the player."""
+    return None
+
+
+def move_now() -> None:
+    """Sends this frame's movement at once. Without it the joystick turns smoothly towards the new direction, except while
+    dodging, near poison gas and when leaving dangerous ground."""
+
+
+options: dict = {}
+"""The options the player set for this play style in Settings > Play style, by key. Declare them in the first line of the file:
+
+    "options": [
+        {"key": "careful", "type": "toggle", "label": "Careful", "default": true, "help": "Shown under the option."},
+        {"key": "lane", "type": "choice", "label": "Lane", "default": "left", "choices": ["left", {"value": "mid", "label": "Middle"}]},
+        {"key": "reach", "type": "number", "label": "Reach", "default": 3, "min": 1, "max": 8, "step": 0.5, "unit": "tiles"}
+    ]
+
+Every declared key is always there, at its default until the player changes it. At most 12 options.
+"""
+
+
 # Separate class lists are also available; enemy_data combines brawlers and hostile spawnables.
 enemy_brawler_data: List[List[float]] = []
 enemy_spawnable_data: List[List[float]] = []

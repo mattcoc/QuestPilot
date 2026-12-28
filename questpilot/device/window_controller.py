@@ -6,7 +6,7 @@ import threading
 import time
 
 import cv2
-from questpilot.device import scrcpy, screen_size
+from questpilot.device import emulator_control, scrcpy, screen_size
 from adbutils import adb, AdbDevice
 from questpilot.device.debug_view import DebugViewPublisher
 from questpilot.utils import config_bool, load_toml_as_dict, save_dict_as_toml, invalidate_toml_cache
@@ -146,6 +146,7 @@ def discover_device(verbose: bool = False) -> AdbDevice:
 
 FAST_FRAME_SECONDS = 0.25
 LANDSCAPE_SECONDS = 40
+EMULATOR_RESTART_SECONDS = 600
 
 
 class WindowController:
@@ -171,6 +172,7 @@ class WindowController:
         try:
             self.device = discover_device(verbose=self.verbose_debug)
             print(f"Connected to device: {self.device.serial}")
+            emulator_control.last_serial = self.device.serial
             self.real_device = bool(chosen_serial())
             resized = self.real_device and screen_size.fit(self.device)
 
@@ -208,6 +210,7 @@ class WindowController:
         self.are_we_moving = False
         self.PID_JOYSTICK = 1
         self.PID_ATTACK = 2
+        self.PID_EMOTE = 3
 
     def open_on_device(self, resized):
         """A tablet can be upright or on another app: the first picture sets where to press, so it must be the game's."""
@@ -346,7 +349,25 @@ class WindowController:
         print("All scrcpy reconnect attempts exhausted")
         return False
 
+    def restart_emulator(self):
+        """Last way to get a dead connection back; False when this is not a MuMuPlayer, or it was just tried."""
+        wanted = config_bool(load_toml_as_dict("cfg/general_config.toml").get("restart_emulator_on_adb_crash"), True)
+        if self.real_device or self.closed or not wanted or time.time() - self.emulator_restarted_at < EMULATOR_RESTART_SECONDS:
+            return False
+        self.emulator_restarted_at = time.time()
+        if self.fast_capture:
+            self.fast_capture.stop()
+            self.fast_capture = None
+        if not emulator_control.restart(emulator_control.last_serial) or not self.reconnect_scrcpy():
+            return False
+        self.start_fast_capture()
+        self.open_brawl_stars()
+        self.restarted_at = time.time()
+        print("MuMuPlayer restarted.")
+        return True
+
     restarted_at = 0
+    emulator_restarted_at = 0
 
     def with_reconnect(self, action):
         """Run an ADB action; when it fails, connect again and try once more."""

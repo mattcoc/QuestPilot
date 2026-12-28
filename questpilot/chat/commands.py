@@ -99,7 +99,7 @@ def pause(bot, args):
 
 def stop(bot, args):
     state = bot.runtime_manager.get_status()["state"]
-    if state not in ("running", "paused"):
+    if state not in ("running", "paused", "waiting"):
         return Message(STATES.get(state, state))
     bot.runtime_manager.stop()
     return Message("QuestPilot is stopping").add("It finishes the match first." if state == "running" else "")

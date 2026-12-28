@@ -6,7 +6,11 @@ import sys
 import threading
 import time
 import traceback
+from datetime import datetime
 from typing import Any, Callable
+
+from questpilot.device import emulator_control
+from questpilot.farm_schedule import FINISH_SECONDS, FarmSchedule, pc_awake
 
 
 GLOBAL_LOGS = collections.deque(maxlen=2000)
@@ -64,6 +68,8 @@ if not getattr(sys.stderr, "_is_pyla_redirected", False):
 # A run that worked for a while and then failed (emulator closed, ADB gone) is started again: seconds before each try.
 RESTART_DELAYS = (15, 60, 180)
 WORKED_SECONDS, STABLE_SECONDS = 120, 1800
+# How often the schedule is looked at while playing: it may be changed meanwhile.
+SCHEDULE_CHECK_SECONDS = 2.0
 
 
 class RuntimeControl:
@@ -73,6 +79,38 @@ class RuntimeControl:
         self._pause_requested = threading.Event()
         self.fps = 0.0
         self.playing_since: float | None = None
+        self.began = datetime.now()
+        self.break_until: datetime | None = None
+        self._schedule_checked_at = 0.0
+        self._break_due_at: float | None = None
+
+    def scheduled_break(self) -> datetime | None:
+        """When the break that the schedule wants now ends, or None."""
+        schedule = FarmSchedule.load()
+        return schedule.break_until(datetime.now(), self.began) if schedule else None
+
+    def should_rest(self) -> bool:
+        """A break of the schedule has begun: no other match is started."""
+        now = time.monotonic()
+        if now - self._schedule_checked_at >= SCHEDULE_CHECK_SECONDS:
+            self._schedule_checked_at = now
+            if self.scheduled_break() is None:
+                self._break_due_at = None
+            elif self._break_due_at is None:
+                print("Time for a break: the match in progress is finished first.")
+                self._break_due_at = now
+        return self._break_due_at is not None
+
+    def must_rest(self) -> bool:
+        """The match in progress has had its time to finish."""
+        return self.should_rest() and time.monotonic() - self._break_due_at > FINISH_SECONDS
+
+    @property
+    def break_due(self) -> bool:
+        return self._break_due_at is not None
+
+    def end_break(self):
+        self.break_until = self._break_due_at = None
 
     def request_pause(self):
         self._pause_requested.set()
@@ -138,6 +176,7 @@ class RuntimeManager:
                 "state": self._state,
                 "is_running": thread_alive,
                 "last_error": self._last_error,
+                "break_until": self.rt_control.break_until.timestamp() if thread_alive and self.rt_control and self.rt_control.break_until else None,
                 "session_started_at": self._session_started_at if thread_alive else None,
                 "fps": round(self.rt_control.fps) if thread_alive and self.rt_control else None,
             }
@@ -220,9 +259,45 @@ class RuntimeManager:
                 # The list as it was left by the last match, not as it was at the start.
                 queue_data = (self.queue_provider() if self.queue_provider else None) or queue_data
 
+    def _take_break(self, control):
+        """Wait for the next turn of the schedule. False when the bot was stopped meanwhile."""
+        until = control.scheduled_break()
+        if until is None:
+            return not control.should_stop()
+        schedule = FarmSchedule.load()
+        action, serial = schedule.on_break if schedule else "wait", emulator_control.current_serial()
+        closed = emulator_control.shut_down(serial) if action == "close_emulator" else None
+        if closed is None and action != "wait":
+            emulator_control.close_game(serial)
+        control.break_until = until
+        self._set_state("waiting")
+        print(f"Break until {until:%d/%m %H:%M}.")
+        while until and not control.wait_stop(min(5.0, max(0.1, (until - datetime.now()).total_seconds()))):
+            until = control.break_until = control.scheduled_break()
+        control.end_break()
+        if closed and not control.should_stop():
+            emulator_control.start(closed, control.should_stop)
+        if control.should_stop():
+            return False
+        self._set_state("running")
+        return True
+
+    def _run_scheduled(self, queue_data, control, discord_bot):
+        """Run the bot, and again after every break of the schedule. A finished list or a run that ends by itself ends it."""
+        if FarmSchedule.load() is None:
+            self._run_with_restarts(queue_data, control, discord_bot)
+            if control.should_stop() or not control.break_due:
+                return
+        with pc_awake():
+            while self._take_break(control):
+                queue_data = (self.queue_provider() if self.queue_provider else None) or queue_data
+                self._run_with_restarts(queue_data, control, discord_bot)
+                if control.should_stop() or not control.break_due:
+                    return
+
     def _run_worker(self, queue_data: list[dict[str, Any]], control: RuntimeControl, discord_bot):
         try:
-            self._run_with_restarts(queue_data, control, discord_bot)
+            self._run_scheduled(queue_data, control, discord_bot)
             with self._lock:
                 if self._state != "error":
                     self._state = "idle"
@@ -272,7 +347,7 @@ class RuntimeManager:
                 return {"ok": True, "message": "QuestPilot is already stopped."}
 
             thread = self._thread
-            was_paused = self._state == "paused"
+            was_paused = self._state in ("paused", "waiting")
             self.rt_control.request_stop()
             self._state = "stopping"
 

@@ -6,7 +6,9 @@ import { offerTuning } from "./tuning.js";
 const toggle = (section, key, label, help, more) => ({ section, key, label, help, type: "checkbox", ...more });
 const num = (section, key, label, help, more) => ({ section, key, label, help, type: "number", ...more });
 const text = (section, key, label, help, more) => ({ section, key, label, help, type: "text", ...more });
-const choice = (section, key, label, help, options) => ({ section, key, label, help, type: "select", options });
+const choice = (section, key, label, help, options, more) => ({ section, key, label, help, type: "select", options, ...more });
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const daily = { only: "daily" }, cycle = { only: "cycle" };
 
 const PAGES = {
     play: ["Play", [["", [
@@ -17,6 +19,7 @@ const PAGES = {
         toggle("bot", "play_the_ball", "Play the ball", "In Brawl Ball, goes for the ball, carries it around the walls and shoots at the goal. Only play styles written for it use this."),
         toggle("bot", "dodge_projectiles", "Dodge projectiles", "Sidesteps fast shots. Uses some more CPU: turn it off if the bot is slow."),
         toggle("bot", "lead_aim", "Aim ahead of moving enemies", "Shoots where the enemy is going instead of where it is. Brawlers that throw over walls keep the automatic aim."),
+        toggle("bot", "learned_aim", "Learned aim", "Experimental. A small neural network, trained on recorded matches, guesses where the enemy is going. Needs the option above."),
         toggle("bot", "aim_supers", "Aim the Super", "Turrets go in front, healing goes to the teammate, Piper jumps away and the rest lands on the target. Off, the game aims it."),
         toggle("bot", "avoid_hazards", "Avoid dangerous ground", "Walks around ground that hurts, leaves it at once and goes to healing pads when badly hurt."),
         toggle("bot", "collect_cubes", "Collect power cubes", "In Showdown, breaks the boxes nearby and picks up the cubes when no enemy is close."),
@@ -24,14 +27,27 @@ const PAGES = {
         toggle("bot", "online_stats", "Use online statistics to choose the brawler", "Once a week reads the win rates of every mode from BrawlPick and the attack ratings from BrawlAPI. Nothing about you is sent. Off, only the role and your own matches count."),
         toggle("bot", "coach_tuning", "Let the coach try changes", "Tries small changes to where the bot stands in fights, when it retreats, its distance and when it goes for the ball. Off, it uses the original play style. Only play styles written for it use this."),
         toggle("bot", "play_again_on_win", "Play again after a win", "Starts another match right after a win."),
+        num("bot", "switch_brawler_after_losses", "Change brawler after losses in a row", "The brawler goes to the end of your list and the next one plays. 0 means never. Quest brawlers are not changed.", { min: 0 }),
+        toggle("bot", "emotes", "Send emotes", "Now and then, when no enemy is around and more often next to a teammate. Never from a bush."),
+        toggle("bot", "spin_when_safe", "Spin when safe", "Walks in small circles while it waits in a bush or next to a teammate, with no enemy around."),
         num("general", "run_for_minutes", "Stop after (minutes)", "0 means no limit.", { min: 0 }),
         num("general", "default_trophy_target", "Default trophy goal", "Used when you add a brawler to the list.", { min: 0 }),
+    ]]]],
+    schedule: ["Schedule", [["", [
+        choice("general", "schedule_mode", "When to play", "Press Start once: the bot then plays and takes breaks by itself. The match in progress is always finished first, for ten minutes at most, and the PC does not go to sleep.", [["off", "Always, until I stop it"], ["daily", "At some hours of the day"], ["cycle", "In turns of play and rest"]]),
+        { section: "general", key: "schedule_days", label: "Days", help: "", type: "days", ...daily },
+        text("general", "schedule_start", "Starts at", "The time of this PC.", { type: "time", ...daily }),
+        num("general", "schedule_hours", "Plays for (hours)", "It can go past midnight.", { min: 0.1, step: 0.1, ...daily }),
+        num("general", "schedule_play_minutes", "Plays for (minutes)", "", { min: 1, ...cycle }),
+        num("general", "schedule_rest_minutes", "Rests for (minutes)", "", { min: 1, ...cycle }),
+        choice("general", "schedule_break", "During a break", "Only MuMuPlayer can be closed and opened again by the bot. With another emulator, it closes the game.", [["wait", "Wait in the lobby"], ["close_game", "Close Brawl Stars"], ["close_emulator", "Close MuMuPlayer"]], { only: "daily cycle" }),
     ]]]],
     styles: ["Play style", []],
     emulator: ["Emulator", [["", [
         num("general", "emulator_port", "Emulator port", "The ADB port. MuMuPlayer normally uses 16384.", { button: ["devices", "Find"] }),
         text("general", "device_serial", "Tablet or phone", "Plays on a real Android device connected with a USB cable. Empty, it uses the emulator. The screen is set to 16:9 while the bot plays, then goes back.", { button: ["devices", "Find"] }),
         toggle("general", "mumu_capture", "Read the picture straight from MuMuPlayer", "Experimental. Sees the game about 30 ms earlier than the video. If it does not work, the bot goes back to the video by itself. MuMuPlayer only."),
+        toggle("general", "restart_emulator_on_adb_crash", "Restart MuMuPlayer when it stops answering", "Only when connecting again did not work, and once every ten minutes at most."),
         choice("general", "cpu_or_gpu", "Run the vision on", "Automatic tries CUDA, then DirectML, then the CPU. Needs a full restart.", [["auto", "Automatic"], ["gpu", "GPU"], ["cpu", "CPU"]]),
         text("general", "max_fps", "Frame limit", "A number, or auto."),
         text("general", "used_threads", "Threads", "A number, or auto."),
@@ -73,6 +89,7 @@ const PAGES = {
         num("bot", "hypercharge_pixels_minimum", "Hypercharge threshold", "Purple pixels that mean the hypercharge is ready."),
         num("bot", "idle_pixels_minimum", "Idle threshold", "Gray pixels that mean the game is idle."),
     ]], ["Movement", [
+        toggle("bot", "movement_smoothing", "Smooth movement", "Turns the joystick instead of making it jump. Dodging and leaving danger stay immediate."),
         num("bot", "minimum_movement_delay", "Shortest time between moves (s)", "", { step: 0.1 }),
         num("bot", "unstuck_movement_delay", "Free itself after (s)", "How long it can be blocked before it tries another way.", { step: 0.1 }),
         num("bot", "unstuck_movement_hold_time", "Free itself for (s)", "", { step: 0.1 }),
@@ -107,6 +124,8 @@ function field(f) {
     const at = `id="${id}" data-section="${f.section}" data-key="${f.key}" ${f.help ? `aria-describedby="${id}-help"` : ""}`;
     const secret = f.secret && store.settings[f.section]._secret_status?.[f.key];
     let input;
+    if (f.only && !f.only.includes(store.settings.general.schedule_mode)) return "";
+    if (f.type === "days") return `<div class="setting"><div id="${id}"><strong>${t(f.label)}</strong></div><div class="days" role="group" aria-labelledby="${id}">${DAYS.map((day, i) => `<label><input type="checkbox" data-day="${i}" ${value.includes(i) ? "checked" : ""}><span>${t(day)}</span></label>`).join("")}</div></div>`;
     if (f.type === "checkbox") input = `<input type="checkbox" ${at} ${value ? "checked" : ""}>`;
     else if (f.type === "select") input = `<select ${at}>${f.options.map(([v, label]) => `<option value="${v}" ${v === value ? "selected" : ""}>${t(label)}</option>`).join("")}</select>`;
     else input = `<input type="${f.type}" ${at} value="${esc(value ?? "")}" ${f.min !== undefined ? `min="${f.min}"` : ""} step="${f.step || (f.type === "number" ? "any" : "")}" autocomplete="off" ${f.secret ? `placeholder="${esc(secret?.configured ? t("Saved: {masked}", { masked: secret.masked || "•••" }) : t("Not set"))}"` : ""}>`;
@@ -115,11 +134,22 @@ function field(f) {
     return `<div class="setting"><div><label for="${id}">${t(f.label)}</label>${f.help ? `<p id="${id}-help">${t(f.help)}</p>` : ""}</div>${input}</div>`;
 }
 
+function option(style, o) {
+    const id = `opt-${style.filename}-${o.key}`, value = style.values[o.key];
+    const at = `id="${esc(id)}" data-option="${o.key}" ${o.help ? `aria-describedby="${esc(id)}-help"` : ""}`;
+    const input = o.type === "toggle" ? `<input type="checkbox" ${at} ${value ? "checked" : ""}>`
+        : o.type === "choice" ? `<select ${at}>${o.choices.map((c) => `<option value="${esc(c.value)}" ${c.value === value ? "selected" : ""}>${esc(t(c.label))}</option>`).join("")}</select>`
+        : `<input type="number" ${at} value="${value}" ${o.min !== null ? `min="${o.min}"` : ""} ${o.max !== null ? `max="${o.max}"` : ""} step="${o.step || "any"}" autocomplete="off">`;
+    return `<div class="setting"><div><label for="${esc(id)}">${esc(t(o.label))}${o.unit ? ` (${esc(t(o.unit))})` : ""}</label>${o.help ? `<p id="${esc(id)}-help">${esc(t(o.help))}</p>` : ""}</div>${input}</div>`;
+}
+
 function styles() {
+    const current = store.playstyles.current;
     return `<h2>${t("Play style")}</h2><p class="lead">${t("How the bot moves and attacks. Choose one written for the brawlers and the mode you play.")}</p><div style="margin-top:16px">${store.playstyles.items.map((s) =>
         `<div class="style-row"><div><strong>${esc(s.name)}</strong> ${s.is_active ? `<span class="flag">${t("In use")}</span>` : ""}<p>${esc(s.description)}</p><p>${esc([s.author, s.date].filter(Boolean).join(", "))}</p></div>
         ${s.is_active ? "" : `<div class="actions"><button class="btn small" data-use="${esc(s.filename)}" aria-label="${esc(t("Use {name}", { name: s.name }))}">${t("Use")}</button><button class="btn small" data-drop="${esc(s.filename)}" data-label="${esc(s.name)}" aria-label="${esc(t("Delete {name}", { name: s.name }))}">${t("Delete")}</button></div>`}</div>`).join("")}</div>
-        <div class="actions" style="margin-top:20px"><button class="btn" data-tool="style">${t("Add a .pyla file")}</button><input id="styleFile" type="file" accept=".pyla" hidden></div>`;
+        <div class="actions" style="margin-top:20px"><button class="btn" data-tool="style">${t("Add a .pyla file")}</button><input id="styleFile" type="file" accept=".pyla" hidden></div>
+        ${current?.options.length ? `<h2>${t("Options of {name}", { name: esc(current.name) })}</h2><p class="lead" style="margin-bottom:16px">${t("They apply from the next lobby.")}</p>${current.options.map((o) => option(current, o)).join("")}` : ""}`;
 }
 
 function render() {
@@ -131,6 +161,29 @@ function render() {
     root.innerHTML = `<h1>${t("Settings")}</h1><p class="notice" ${store.runtime.is_running ? "" : "hidden"}>${t("Most changes apply the next time the bot is started.")}</p>
         <div class="settings"><nav class="subnav" aria-label="${t("Settings")}">${Object.entries(PAGES).map(([key, [label]]) => `<button type="button" data-page="${key}" ${key === page ? 'aria-current="true"' : ""}>${t(label)}</button>`).join("")}</nav>
         <div>${page === "styles" ? styles() : groups.map(([label, fields]) => `<h2>${t(label || PAGES[page][0])}</h2>${fields.map(field).join("")}`).join("") + extra}</div></div>`;
+}
+
+async function saveOption(input) {
+    const style = store.playstyles.current, key = input.dataset.option;
+    const value = input.type === "checkbox" ? input.checked : input.type === "number" ? input.valueAsNumber : input.value;
+    if (input.type === "number" && (Number.isNaN(value) || !input.checkValidity())) {
+        input.value = style.values[key];
+        toast("That value is not valid: the previous one was kept.");
+        return;
+    }
+    store.playstyles = (await put("/api/playstyles/options", { filename: style.filename, values: { [key]: value } })).playstyles;
+    toast("Saved.");
+}
+
+async function saveDays() {
+    const days = $$("[data-day]:checked", root).map((input) => input.dataset.day).join("");
+    try {
+        store.settings.general = await put("/api/settings/general", { schedule_days: days });
+        toast("Saved.");
+    } catch (error) {
+        toast(error.message);
+        render();
+    }
 }
 
 async function save(input) {
@@ -152,6 +205,10 @@ async function save(input) {
         store.settings[section] = await put(`/api/settings/${section}`, { [key]: value });
         toast("Saved.");
         if (input.type === "password") render();
+        if (key === "schedule_mode") {
+            render();
+            $("#set-general-schedule_mode", root).focus();
+        }
     } catch (error) {
         toast(error.message);
         render();
@@ -279,7 +336,9 @@ export function show(element, data) {
     root.addEventListener("change", (event) => {
         if (event.target.id === "styleFile") {
             attempt(async () => { store.playstyles = (await upload("/api/playstyles/import", event.target.files[0])).playstyles; render(); });
-        } else if (event.target.dataset.key) save(event.target);
+        } else if (event.target.dataset.option) attempt(() => saveOption(event.target));
+        else if (event.target.dataset.day) saveDays();
+        else if (event.target.dataset.key) save(event.target);
     });
 }
 

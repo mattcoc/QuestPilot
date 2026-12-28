@@ -296,7 +296,9 @@ def is_in_present(image):
 
 
 def is_in_daily_wins(image):
-    return is_template_in_region(image, states_path + "daily_wins.png", region_data['daily_wins'])
+    """A rewards screen opened with a tap per reward: Daily Wins or Mega Quests, told by the title."""
+    return (is_template_in_region(image, states_path + "daily_wins.png", region_data['daily_wins'])
+            or is_template_in_region(image, states_path + "mega_quests.png", region_data.get('mega_quests', [90, 15, 280, 115])))
 
 
 def is_in_loading_screen(image):

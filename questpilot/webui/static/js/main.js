@@ -11,7 +11,7 @@ import { offerTuning } from "./tuning.js";
 
 const VIEWS = { quests, brawlers, coach, history, log, settings };
 const LABELS = { quests: "Quests", brawlers: "Brawlers", coach: "Coach", history: "History", log: "Log", settings: "Settings" };
-const STATES = { running: "Running", pausing: "Pausing after this match", paused: "Paused", stopping: "Stopping", error: "Stopped by an error", idle: "Stopped" };
+const STATES = { running: "Running", pausing: "Pausing after this match", paused: "Paused", waiting: "On a break", stopping: "Stopping", error: "Stopped by an error", idle: "Stopped" };
 export const store = {};
 let current;
 

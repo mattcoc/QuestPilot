@@ -3,7 +3,8 @@ from __future__ import annotations
 import csv
 import io
 from questpilot.goals import queue_edits
-from questpilot import usage_stats
+from questpilot import playstyle_options, usage_stats
+from questpilot.farm_schedule import ALL_DAYS, BREAK_ACTIONS, MODES, parse_days, parse_time
 from datetime import date, datetime
 from difflib import get_close_matches
 import json
@@ -22,6 +23,7 @@ from questpilot.goals.game_modes import parse_choice
 from questpilot.utils import (
     api_base_url,
     clean_queue,
+    compile_playstyle,
     get_brawler_list,
     get_discord_link,
     get_announcements,
@@ -70,6 +72,14 @@ class WebDataService:
         "trophies_multiplier": ("int", 1),
         "auto_load_queue_on_startup": ("bool", True),
         "check_updates": ("bool", True),
+        "restart_emulator_on_adb_crash": ("bool", True),
+        "schedule_mode": ("schedule_mode", "off"),
+        "schedule_days": ("schedule_days", ALL_DAYS),
+        "schedule_start": ("schedule_time", "18:00"),
+        "schedule_hours": ("float", 3.0),
+        "schedule_play_minutes": ("int", 120),
+        "schedule_rest_minutes": ("int", 30),
+        "schedule_break": ("schedule_break", "wait"),
     }
 
     DEBUG_FIELDS: dict[str, tuple[str, Any]] = {
@@ -96,10 +106,15 @@ class WebDataService:
         "play_the_ball": ("bool_str", True),
         "dodge_projectiles": ("bool_str", True),
         "lead_aim": ("bool_str", True),
+        "learned_aim": ("bool_str", False),
         "avoid_hazards": ("bool_str", True),
         "collect_cubes": ("bool_str", True),
         "camp_bushes": ("bool_str", False),
         "aim_supers": ("bool_str", True),
+        "movement_smoothing": ("bool_str", True),
+        "switch_brawler_after_losses": ("int", 0),
+        "emotes": ("bool_str", False),
+        "spin_when_safe": ("bool_str", False),
         "minimum_movement_delay": ("float", 0.1),
         "unstuck_movement_delay": ("float", 2.4),
         "unstuck_movement_hold_time": ("float", 1.4),
@@ -182,6 +197,12 @@ class WebDataService:
         if value_type == "cpu_or_gpu":
             value_str = str(value or "").strip().lower()
             return value_str if value_str in self.CPU_OR_GPU_VALUES else "auto"
+        if value_type == "schedule_mode":
+            return value if value in MODES else "off"
+        if value_type == "schedule_break":
+            return value if value in BREAK_ACTIONS else "wait"
+        if value_type == "schedule_days":
+            return "".join(day for day in ALL_DAYS if day in str(value)) or ALL_DAYS
         return "" if value is None else str(value)
 
     def _serialize(self, value_type: str, value: Any):
@@ -191,6 +212,10 @@ class WebDataService:
 
     def _checked(self, key: str, value_type: str, value: Any):
         """The value as it is saved; ValueError when the bot could not work with it."""
+        if value_type == "schedule_days":
+            return parse_days(value)
+        if value_type == "schedule_time":
+            return parse_time(value).strftime("%H:%M")
         try:
             parsed = self._deserialize(value_type, value)
         except (TypeError, ValueError, OverflowError):
@@ -202,7 +227,9 @@ class WebDataService:
                 raise ValueError(f"{key}: the number must be between 0 and 1.")
             if key == "emulator_port" and not 1 <= parsed <= 65535:
                 raise ValueError(f"{key}: the port must be between 1 and 65535.")
-            if parsed < 1 and (value_type == "auto_int" or key in {"debug_view_fps", "trophies_multiplier", "perceived_tile_size"}):
+            if key == "schedule_hours" and not 0 < parsed <= 24:
+                raise ValueError("The hours must be between 0 and 24.")
+            if parsed < 1 and (value_type == "auto_int" or key in {"debug_view_fps", "trophies_multiplier", "perceived_tile_size", "schedule_play_minutes", "schedule_rest_minutes"}):
                 raise ValueError(f"{key}: the number must be at least 1.")
         return parsed
 
@@ -566,6 +593,8 @@ class WebDataService:
                 "brawlers": metadata.get("brawlers") or [],
                 "gamemodes": metadata.get("gamemodes") or [],
                 "is_active": filename == current_playstyle,
+                "options": playstyle_options.declared(metadata),
+                "values": playstyle_options.values(filename, metadata),
             })
 
         playstyles.sort(key=lambda playstyle: playstyle["name"].lower())
@@ -601,6 +630,7 @@ class WebDataService:
             raise ValueError("Cannot delete the currently active playstyle.")
 
         target_path.unlink()
+        playstyle_options.forget(filename)
         return {"ok": True, "playstyles": self.get_playstyles_payload()}
 
     def import_playstyle(self, file_storage) -> dict[str, Any]:
@@ -616,31 +646,52 @@ class WebDataService:
         file_storage.save(temp_path)
 
         try:
-            with open(temp_path, "r", encoding="utf-8") as handle:
-                metadata_line = handle.readline().strip()
-                if not metadata_line:
-                    raise ValueError("Missing playstyle metadata header.")
-                json.loads(metadata_line)
-
-            uploaded_content = temp_path.read_text(encoding="utf-8")
+            uploaded_content = temp_path.read_text(encoding="utf-8-sig")
+            self._check_playstyle_text(uploaded_content)
 
             if target_path.exists():
                 existing_content = target_path.read_text(encoding="utf-8")
                 if existing_content == uploaded_content:
                     return {"ok": True, "filename": target_path.name, "playstyles": self.get_playstyles_payload()}
 
-            if target_path.exists():
-                suffix = 2
-                while resolve_playstyle_path(f"{base_name}_{suffix}.pyla").exists():
-                    suffix += 1
-                target_path = resolve_playstyle_path(f"{base_name}_{suffix}.pyla")
-
+            target_path = self._free_playstyle_path(base_name)
             shutil.move(str(temp_path), str(target_path))
         finally:
             if temp_path.exists():
                 temp_path.unlink()
 
         return {"ok": True, "filename": target_path.name, "playstyles": self.get_playstyles_payload()}
+
+    @staticmethod
+    def _free_playstyle_path(base_name: str) -> Path:
+        """playstyles/<base_name>.pyla, or with _2, _3... when that file exists."""
+        path, suffix = resolve_playstyle_path(f"{base_name}.pyla"), 2
+        while path.exists():
+            path = resolve_playstyle_path(f"{base_name}_{suffix}.pyla")
+            suffix += 1
+        return path
+
+    @staticmethod
+    def _check_playstyle_text(text: str) -> dict[str, Any]:
+        """The header of a play style that can run here; ValueError with what is wrong."""
+        first, _, code = text.partition("\n")
+        try:
+            metadata = json.loads(first)
+        except json.JSONDecodeError:
+            metadata = None
+        if not isinstance(metadata, dict):
+            raise ValueError("This is not a play style: its first line must describe it.")
+        try:
+            compile_playstyle(code)
+        except (SyntaxError, ValueError) as error:
+            raise ValueError(f"This play style can't run: {error}") from error
+        return metadata
+
+    def set_playstyle_options(self, filename: str, changes: Any) -> dict[str, Any]:
+        if not isinstance(changes, dict) or not resolve_playstyle_path(filename).is_file():
+            raise ValueError("This play style does not exist.")
+        playstyle_options.save(filename, load_pyla_script(filename)[0], changes)
+        return {"ok": True, "playstyles": self.get_playstyles_payload()}
 
     def get_settings_payload(self, section: str) -> dict[str, Any]:
         section = section.lower()
@@ -1077,7 +1128,7 @@ class WebDataService:
                     if value_type == "auto_int" and str(value).strip().lower() != "auto":
                         if isinstance(value, bool) or float(value) != int(value) or int(value) < 1:
                             raise ValueError("Expected auto or a positive whole number")
-                    parsed = self._deserialize(value_type, value)
+                    parsed = self._checked(key, value_type, value) if value_type.startswith("schedule") else self._deserialize(value_type, value)
                     if isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
                         if not math.isfinite(parsed) or parsed < 0:
                             raise ValueError("Expected a finite nonnegative number")

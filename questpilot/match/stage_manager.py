@@ -10,6 +10,7 @@ from questpilot.chat.messages import MILESTONE
 from questpilot.goals import game_modes
 from questpilot.goals.game_modes import NOT_PLAYED
 from questpilot.goals.quests import QuestManager, changes_mode, lobby_mode, lobby_trophies, stop_after_quests
+from questpilot.match.result_reader import read_place
 from questpilot.match.state_finder import get_state, is_underdog
 from questpilot.match.trophy_observer import TrophyObserver, MatchResult
 from questpilot.utils import sleep_ui, find_template_center, load_toml_as_dict, normalize_brawler_filename, notify_user, save_brawler_data
@@ -22,6 +23,10 @@ PRESENT_SWIPE_DIRECTIONS = ((0, -1), (0, 1), (1, 0), (-1, 0))   # up, down, righ
 PRESENT_SWIPE_SECONDS = 0.15
 PRESENT_SWIPES_PER_ROUND = 6
 PRESENT_LOST_SECONDS = 10.0
+# Where an unknown screen is tapped after a present: any tap goes on from a reward, and in the lobby this is empty
+# background, while the middle is the brawler and would open the brawler menu.
+PRESENT_SAFE_TAP = (300, 720)
+PRESENT_SCREENS = ("present", "daily_wins", "match")
 PRESENT_MAX_SECONDS = 90.0
 PRESENT_ROUNDS_PER_CHECK = 3
 # Buffie claw machine: its button is held while the claw drops, then the ball it brings up is tapped open.
@@ -68,6 +73,7 @@ class StageManager:
         self.play_again_on_win = load_toml_as_dict("./cfg/bot_config.toml")["play_again_on_win"] == "yes"
         self.window_controller = window_controller
         self.to_pick = None
+        self.losses = 0
         self.doubted = None
         self.strange_mode_at = 0
         self.quests = QuestManager(window_controller)
@@ -115,7 +121,8 @@ class StageManager:
         return bool(self.runtime_control and self.runtime_control.should_stop())
 
     def _should_pause(self):
-        return bool(self.runtime_control and self.runtime_control.should_pause())
+        """Paused by the player, or a break of the schedule has begun."""
+        return bool(self.runtime_control and (self.runtime_control.should_pause() or self.runtime_control.should_rest()))
 
     def _sleep_interruptible(self, duration, allow_pause=True, poll_interval=0.1):
         end_time = time.time() + duration
@@ -148,6 +155,20 @@ class StageManager:
         observer.change_trophies(item["trophies"])
         observer.current_wins = item["wins"] or 0
         observer.win_streak = item["win_streak"]
+        self.losses = 0
+
+    def switch_after_losses(self):
+        """Too many losses in a row: the brawler goes to the end of the list and the next one plays."""
+        limit = int(load_toml_as_dict("cfg/bot_config.toml").get("switch_brawler_after_losses", 0))
+        items, observer = self.brawlers_pick_data, self.Trophy_observer
+        if not limit or self.losses < limit or self.quests.active or items[0].get("quest") or len(items) < 2:
+            return
+        print(f"{items[0]['brawler']} lost {self.losses} matches in a row, {items[1]['brawler']} plays now.")
+        items[0].update(trophies=observer.current_trophies, wins=observer.current_wins or 0, win_streak=observer.win_streak)
+        items.append(items.pop(0))
+        self.to_pick = "next"
+        self.losses = 0
+        self._save_queue()
 
     def progress(self):
         """Current value of the goal of the brawler in play."""
@@ -392,6 +413,8 @@ class StageManager:
         if self.quests.refresh() and self.brawlers_pick_data[0].get("quest"):
             self._drop_quest_brawler()
             self.to_pick = "back"
+        if not self.to_pick:
+            self.switch_after_losses()
         if self.to_pick and not self._pick_from_list():
             return
         if (self.quests.due() or self.quests.enabled and self.quests.mode_moved()) and self.update_quests():
@@ -467,6 +490,8 @@ class StageManager:
                 present_seen_at = now
             ripping = present_seen_at is not None and now - present_seen_at < PRESENT_LOST_SECONDS
             if state != "present" and state != "daily_wins" and not (ripping and state == "match"):
+                if present_seen_at is not None and state in ("match", "brawler_selection"):
+                    self.to_pick = self.to_pick or "back"      # a tap may have selected another brawler
                 return
             # This loop holds the frame loop, so its idle check cannot run: a dialog over the screen would keep it
             # here forever.
@@ -490,11 +515,12 @@ class StageManager:
     def rip_present(self, swipe_round=0):
         """One round of PRESENT_SWIPES_PER_ROUND swipes across the present, then a tap for whatever it left (its
         reward, or the next Daily Wins reward). Which way the game wants the swipes isn't known, so the round turns
-        through all four directions, starting one further each round."""
+        through all four directions, starting one further each round. The screen is read again before every touch: once
+        the present is gone, the rest of the round would land in the lobby and the menus behind it."""
         wc = self.window_controller
         cx, cy = PRESENT_CENTER
         for i in range(PRESENT_SWIPES_PER_ROUND):
-            if self._should_leave_screen():
+            if self._should_leave_screen() or self._current_screen()[1] not in PRESENT_SCREENS:
                 return
             dx, dy = PRESENT_SWIPE_DIRECTIONS[(swipe_round + i) % len(PRESENT_SWIPE_DIRECTIONS)]
             wc.swipe((cx - dx * PRESENT_SWIPE_HALF_LENGTH) * wc.width_ratio,
@@ -503,7 +529,11 @@ class StageManager:
                      (cy + dy * PRESENT_SWIPE_HALF_LENGTH) * wc.height_ratio,
                      duration=PRESENT_SWIPE_SECONDS)
             time.sleep(0.05)
-        wc.press("middle")
+        state = self._current_screen()[1]
+        if state == "match":
+            wc.click(*PRESENT_SAFE_TAP, already_include_ratio=False)
+        elif state in PRESENT_SCREENS:
+            wc.press("middle")
         self._sleep_interruptible(0.3)
 
     def _claw_held(self):
@@ -633,7 +663,8 @@ class StageManager:
             rank, gain = self.quests.read_rank(self.window_controller.screenshot())      # the title was still moving
         # The title alone says solo when the lobby was not read.
         solo = self.quests.showdown == "SOLO" or (not seen.isdigit() and self.quests.lobby_size is None)
-        size = "solo" if solo else "trio"
+        size = "solo" if solo else "duo" if self.quests.showdown == "DUO" else "trio"
+        rank = rank or read_place(screenshot)
         place = rank - 1 if rank else int(seen) if seen.isdigit() else 9
         result = self.Trophy_observer.parse_game_result(f"{size}_showdown_{place}")
         if gain is not None:
@@ -667,6 +698,7 @@ class StageManager:
                     print("Underdog detected for this match.")
                 self.Trophy_observer.add_trophies(parsed_result, current_brawler, self.playstyle_info, underdog, power_level)
                 self.Trophy_observer.add_win(parsed_result)
+                self.losses = {MatchResult.VICTORY: 0, MatchResult.DEFEAT: self.losses + 1}.get(parsed_result.result, self.losses)
                 game_modes.record(self.quests.lobby_mode, normalize_brawler_filename(current_brawler), parsed_result.result.value)
                 self.quests.matches += 1
                 self.matches_since_last_webhook_ping += 1

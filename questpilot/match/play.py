@@ -5,10 +5,13 @@ import cv2
 import numpy as np
 import os
 
+from questpilot.match.emotes import EmotesMixin
+from questpilot.match.hidden_enemies import HiddenEnemies, steer_clear
 from questpilot.match.match_logger import MatchLogger
 from questpilot.vision.detect import Detect
 from questpilot.goals.online_stats import shot_speed
 from questpilot.match.senses import BallSense, EnemySense, IdleSense, ProjectileSense, feet, find_goal, find_pads, is_spectating, lane_gap, measure_bar, path_step, plan_dodge, read_bar_health, read_ammo, read_health, same_box
+from questpilot.match.smoothing import MovementSmoother
 from questpilot.match.state_finder import get_state
 from questpilot.utils import load_toml_as_dict, count_hsv_pixels, load_brawlers_info, interpret_pyla_code, \
     count_mask_pixels, JOYSTICK_RADIUS, clamp, config_bool, is_safe_ast
@@ -35,8 +38,10 @@ FIGHT_STEP = 1.5
 FIGHT_LOOK_AHEAD = 0.4
 FIGHT_REFRESH = 0.05
 STRAFE_SECONDS = (0.7, 1.6)
+# After the poison gas or dangerous ground was near: the stick turns at once.
+DANGER_SECONDS = 0.3
 
-class Play:
+class Play(EmotesMixin):
     _selected_enemy_spawnable = None
 
 
@@ -97,13 +102,19 @@ class Play:
         self.camp_bushes = config_bool(bot_config.get("camp_bushes"), False)
         self.ball_sense = BallSense() if self.play_the_ball or self.collect_cubes else None
         dodges = config_bool(bot_config.get("dodge_projectiles"), True)
-        self.enemy_sense = EnemySense() if config_bool(bot_config.get("lead_aim"), True) else None
+        self.enemy_sense = self.make_enemy_sense(config_bool(bot_config.get("learned_aim"), False)) if config_bool(bot_config.get("lead_aim"), True) else None
         self.mate_sense = EnemySense() if self.enemy_sense else None
         self.idle_sense = IdleSense() if self.enemy_sense else None
         self.ammo = []
         self.projectile_sense = ProjectileSense(dodges) if dodges or self.enemy_sense else None
         self.avoid_hazards = config_bool(bot_config.get("avoid_hazards"), True)
         self.aim_supers = config_bool(bot_config.get("aim_supers"), True)
+        self.emotes_enabled = config_bool(bot_config.get("emotes"), False)
+        self.spin_enabled = config_bool(bot_config.get("spin_when_safe"), False)
+        self.smoother = MovementSmoother() if config_bool(bot_config.get("movement_smoothing"), True) else None
+        self.hidden_sense = HiddenEnemies() if self.projectile_sense else None
+        self.danger_until = 0.0
+        self.options = {}
         self.dodge = (None, 0.0)
         self.heading = (None, 0.0)
         self.strafe = (1, 0.0)
@@ -138,6 +149,14 @@ class Play:
         self.use_script(pyla_code)
         self.context = None
         self.frame = None
+
+    @staticmethod
+    def make_enemy_sense(learned):
+        try:
+            return EnemySense(learned)
+        except (OSError, KeyError, ValueError) as error:
+            print(f"The learned aim cannot be used ({error}): aiming by speed.")
+            return EnemySense()
 
     @staticmethod
     def get_entity_pos(entity):
@@ -198,6 +217,11 @@ class Play:
                 for sense, boxes in ((self.enemy_sense, enemies), (self.mate_sense, teammates)):
                     sense.update(now, motion, self.sense_scale, feet(player, radius), [feet(box, radius) for box in boxes])
                 self.idle_sense.update(now, motion, self.sense_scale, self.tile, [feet(box, radius) for box in teammates])
+            if self.hidden_sense and motion is not None:
+                radius = self.get_player_hit_circle(player)[1]
+                self.hidden_sense.update(now, motion, self.sense_scale, self.tile, feet(player, radius),
+                                         [feet(box, radius) for box in teammates], [feet(box, radius) for box in enemies],
+                                         data.get("bush") or [], (self.window_controller.width, self.window_controller.height))
 
     def measured_bars(self, frame, data):
         """For the match log: health and ammo of the player and [center x, top, health] of the enemies, None when not readable."""
@@ -209,7 +233,7 @@ class Play:
 
     def reset_senses(self):
         self.health, self.ammo = [], []
-        for sense in (self.ball_sense, self.projectile_sense, self.enemy_sense, self.mate_sense, self.idle_sense):
+        for sense in (self.ball_sense, self.projectile_sense, self.enemy_sense, self.mate_sense, self.idle_sense, self.hidden_sense, self.smoother):
             if sense:
                 sense.reset()
 
@@ -268,6 +292,7 @@ class Play:
         center, radius = self.get_player_hit_circle(self.context["player_data"])
         if not any(self.point_rect_distance_sq(center, box) < (radius * 0.6) ** 2 for box in self.last_hazards):
             return None
+        self.move_now()
         return self.path_toward(None)
 
     def avoid_hazard(self, movement):
@@ -289,6 +314,58 @@ class Play:
         """Position of the nearest healing pad on screen, or None."""
         center = self.get_player_hit_circle(self.context["player_data"])[0]
         return min(self.last_heal_pads, key=lambda pad: math.dist(pad, center), default=None)
+
+    def move_now(self):
+        """Send this frame's movement at once, without turning the stick smoothly."""
+        self.danger_until = time.time() + DANGER_SECONDS
+
+    def hidden_enemies(self):
+        """Enemies that vanished into a bush in the last seconds and are probably still there, the nearest first:
+        [{"point": (x, y), "distance": pixels from the player, "age": seconds}]."""
+        if not self.hidden_sense:
+            return []
+        center = self.get_player_hit_circle(self.context["player_data"])[0]
+        found = [{"point": point, "distance": math.dist(point, center), "age": age}
+                 for point, age in self.hidden_sense.spots(time.time(), self.sense_scale)]
+        return sorted(found, key=lambda enemy: enemy["distance"])
+
+    def avoid_hidden_enemies(self, movement, keep):
+        """movement, changed when it leads within keep pixels of a hidden enemy: around it, or away when already closer."""
+        wanted = self.movement_to_vector(movement) or (0.0, 0.0)
+        player = self.context["player_data"]
+        center = self.get_player_hit_circle(player)[0]
+        ways = steer_clear(wanted, center, [enemy["point"] for enemy in self.hidden_enemies()], keep)
+        for way in ways or []:
+            move = self.normalize_move(*way)
+            end = center[0] + way[0] * self.tile, center[1] + way[1] * self.tile
+            if not self.is_path_blocked(player, move, self.context["walls"]) and not self.is_hazard(center, end):
+                return move
+        return movement
+
+    def is_in_bush(self, point):
+        return any(box[0] <= point[0] <= box[2] and box[1] <= point[1] <= box[3] for box in self.context["bushes"])
+
+    def nearest_bush(self, point):
+        """(center of the nearest bush, its distance in pixels) or (None, None)."""
+        spot = min(map(self.get_entity_pos, self.context["bushes"]), key=lambda bush: math.dist(bush, point), default=None)
+        return (spot, math.dist(spot, point)) if spot else (None, None)
+
+    def escape_poison_gas(self):
+        """Movement away from the poison gas around the walls, or None when there is none near the player."""
+        player = self.context["player_data"]
+        gas = self.is_there_poison_gas(player)
+        away = gas["left"] - gas["right"], gas["up"] - gas["down"]
+        if not any(gas.values()):
+            return None
+        center = self.get_player_hit_circle(player)[0]
+        if math.hypot(*away) < 1:
+            away = self.window_controller.width / 2 - center[0], self.window_controller.height / 2 - center[1]
+        x, y = self.normalize_move(*away, radius=1)
+        for degrees in (0, 45, -45, 90, -90):
+            way = self.rotate_movement((x, y), math.radians(degrees))
+            if not self.is_path_blocked(player, self.normalize_move(*way), self.context["walls"]):
+                return self.normalize_move(*way)
+        return self.path_toward((center[0] + x * self.tile * 4, center[1] + y * self.tile * 4)) or self.normalize_move(x, y)
 
     def get_dodge_movement(self, wanted=(0, 0)):
         """Movement that avoids the incoming projectiles, as close as possible to the wanted one, or None."""
@@ -438,7 +515,7 @@ class Play:
         body = self.ground_point(target)
         speed = shot_speed(self.current_brawler, self.brawlers_info) or DEFAULT_SHOT_SPEED
         aim, start = self.enemy_sense.aim_point(body, center, speed / UNITS_PER_TILE * self.tile,
-                                                self.sense_scale, self.tile, 0.9)
+                                                self.sense_scale, self.tile, 0.9, self.context["walls"])
         dx, dy = aim[0] - start[0], aim[1] - start[1]
         length = math.hypot(dx, dy)
         if not 1 < length <= attack_range:
@@ -906,6 +983,8 @@ class Play:
             direction: count if count > threshold else 0
             for direction, count in counts.items()
         }
+        if any(result.values()):
+            self.move_now()
 
         if self.verbose_debug:
             print("Poison gas pixels:", counts)
@@ -1082,6 +1161,13 @@ class Play:
                 'leave_hazard': self.leave_hazard,
                 'avoid_hazard': self.avoid_hazard,
                 'get_heal_pad': self.get_heal_pad,
+                'hidden_enemies': self.hidden_enemies,
+                'avoid_hidden_enemies': self.avoid_hidden_enemies,
+                'is_in_bush': self.is_in_bush,
+                'nearest_bush': self.nearest_bush,
+                'escape_poison_gas': self.escape_poison_gas,
+                'move_now': self.move_now,
+                'options': dict(self.options),
                 'kick_ball': self.kick_ball,
                 'outnumbered': self.outnumbered,
                 'fight_movement': self.fight_movement,
@@ -1110,6 +1196,11 @@ class Play:
             }
         movement = self.get_movement()
         movement_vector = self.movement_to_vector(movement)
+        spin = self.spin_movement(movement_vector)
+        if spin is not None:
+            self.unstuck_movement_if_needed(None)
+            self.last_movement = self.clamp_movement(spin)
+            return self.last_movement
         if movement_vector is None:
             self.window_controller.release_movement()
             self.last_movement = ''
@@ -1125,6 +1216,9 @@ class Play:
         else:
             self.last_movement_change_time = current_time
         movement = self.unstuck_movement_if_needed(movement, current_time)
+        if self.smoother:
+            urgent = current_time < max(self.dodge[1], self.danger_until) or self.fix_movement_keys["toggled"]
+            movement = self.smoother.turn(movement, current_time, urgent)
         if self.projectile_sense:
             center, radius = self.get_player_hit_circle(self.context["player_data"])
             self.projectile_sense.feel_walls(current_time, movement, center, radius, self.tile, self.sense_scale)
@@ -1358,8 +1452,10 @@ class Play:
         self.update_senses(frame, data, current_time)
         self.objective = main.Stage_manager.quests.focus
         self.showdown = main.Stage_manager.quests.showdown
+        self.in_showdown = self.showdown is not None
         self.tuning = main.Stage_manager.coach.values
         movement = self.loop(brawler, data, current_time)
+        self.update_emotes(frame)
         self.match_logger.log("decision", t=time.perf_counter(), movement=movement,
                               super_ready=self.is_super_ready, gadget_ready=self.is_gadget_ready,
                               hypercharge_ready=self.is_hypercharge_ready,

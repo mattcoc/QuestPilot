@@ -170,7 +170,7 @@ details.skipped .quest-title { font-weight: 400; font-size: 15px; }
 .name { text-transform: capitalize; }
 
 .field { display: grid; gap: 4px; }
-input[type="text"], input[type="number"], input[type="password"], input[type="url"], input[type="search"], input[type="date"], select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #808789; border-radius: 4px; background: var(--surface); }
+input[type="text"], input[type="number"], input[type="password"], input[type="url"], input[type="search"], input[type="date"], input[type="time"], select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #808789; border-radius: 4px; background: var(--surface); }
 input[type="checkbox"] { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 20px 0; }
 .filters .field { min-width: 150px; }
@@ -200,6 +200,8 @@ input[type="checkbox"] { width: 22px; height: 22px; margin: 0; accent-color: var
 .setting p { font-size: 14px; color: var(--muted); }
 .setting > input[type="checkbox"] { justify-self: end; }
 .setting .with-btn { display: flex; gap: 6px; }
+.days { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.days label { display: flex; align-items: center; gap: 6px; font-weight: 400; }
 .settings h2:not(:first-child) { margin-top: 40px; }
 .settings h2 { margin-bottom: 10px; }
 .style-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }

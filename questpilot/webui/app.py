@@ -295,6 +295,11 @@ def create_app(pyla_main, start_discord_bot=False):
         result = data_service.delete_playstyle(filename)
         return jsonify(result)
 
+    @app.put("/api/playstyles/options")
+    def set_playstyle_options():
+        payload = request.get_json(silent=True) or {}
+        return jsonify(data_service.set_playstyle_options(str(payload.get("filename", "")), payload.get("values")))
+
     @app.put("/api/playstyles/active")
     def activate_playstyle():
         payload = request.get_json(silent=True) or {}
