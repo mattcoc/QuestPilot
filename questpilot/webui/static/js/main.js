@@ -104,6 +104,7 @@ async function start() {
         const license = '<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noreferrer">CC BY-NC 4.0</a>';
         setHTML($("#credits"), t("QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.", { upstream, license }));
         showDiscord(data.links.discord);
+        $("#support").title = t("Support my work on Ko-fi. It is optional and unlocks nothing.");
         $("#update").addEventListener("click", async (event) => {
             if (!event.target.closest("[data-update]")) return;
             try {

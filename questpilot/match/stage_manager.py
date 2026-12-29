@@ -674,7 +674,7 @@ class StageManager:
 
     def skip_highlight(self):
         self.window_controller.release_movement()
-        self.window_controller.press("proceed")
+        self.window_controller.press("proceed", delay=0.1)
         sleep_ui(1)
 
     def end_game(self):
@@ -689,6 +689,7 @@ class StageManager:
         play_again = self.play_again_on_win
         quest_cards = []
         first_page = False
+        presses = 0
         if current_state in ("end_victory", "end_defeat", "end_draw"):
             self.read_player_card(screenshot)
             first_page = self.coach.card is not None
@@ -726,7 +727,12 @@ class StageManager:
                 button_pressed = True
             elif not button_pressed:
                 print("Game has ended, proceeding")
-                self.window_controller.press("proceed")
+                # The results have two pages: from the third press on, the taps are being ignored.
+                presses += 1
+                if presses > 2:
+                    self.window_controller.press_through_android("proceed")
+                else:
+                    self.window_controller.press("proceed", delay=0.1)
 
             sleep_ui(3)
             screenshot = self.window_controller.screenshot()

@@ -4,6 +4,7 @@ export const IT = {
     "Stopped by an error": "Fermato da un errore", "Stopped": "Fermo", "QuestPilot is not answering": "QuestPilot non risponde",
     "QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.": "QuestPilot è una versione modificata di {upstream}, con licenza {license}. Non è affiliato a Supercell.",
     "QuestPilot could not load": "QuestPilot non si è caricato", "Reload the page. If it happens again, restart QuestPilot.": "Ricarica la pagina. Se succede ancora, riavvia QuestPilot.",
+    "Support my work on Ko-fi. It is optional and unlocks nothing.": "Supporta il mio lavoro su Ko-fi. È facoltativo e non sblocca niente.",
     "QuestPilot on Discord": "QuestPilot su Discord", "Join the QuestPilot Discord": "Entra nel Discord di QuestPilot", "Join the server": "Entra nel server",
     "Get help with the setup, report bugs, suggest ideas and hear about new versions.": "Trovi aiuto per la configurazione, segnali i problemi, proponi idee e scopri le nuove versioni.",
     "Anonymous user count": "Conteggio anonimo degli utenti",

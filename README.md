@@ -196,3 +196,5 @@ QuestPilot is a modified version of [PylaAI](https://github.com/PylaAI/PylaAI) v
 ## License
 
 [CC BY-NC 4.0](LICENSE), the same as PylaAI. You may share and adapt it with credit, but not sell it or make money from it.
+
+QuestPilot is free and complete. The [Ko-fi](https://ko-fi.com/rubbs3d) link in the interface is an optional way to support the work of its author and unlocks nothing.

@@ -588,6 +588,14 @@ class WindowController:
         target_y = y * self.height_ratio
         self.click(target_x, target_y, delay, touch_up=touch_up, touch_down=touch_down)
 
+    def press_through_android(self, key):
+        """A longer tap sent with Android's own command, for when the game ignores press()."""
+        x, y = (int(value) for value in self.press_position(key))
+        try:
+            self.device.shell(f"input swipe {x} {y} {x} {y} 120", timeout=5)
+        except Exception as exc:
+            print(f"Failed to tap through ADB: {exc}")
+
     def type_text(self, text: str) -> bool:
         """Type ASCII text into the currently focused Android input field."""
         text = str(text)
