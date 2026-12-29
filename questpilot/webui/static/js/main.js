@@ -15,7 +15,7 @@ const STATES = { running: "Running", pausing: "Pausing after this match", paused
 export const store = {};
 let current;
 
-function showUpdate({ latest, notes, status, progress, error, installable }) {
+export function showUpdate({ latest, notes, status, progress, error, installable }) {
     const bar = $("#update");
     bar.hidden = !latest;
     if (!latest) return;
@@ -68,6 +68,7 @@ export async function poll() {
         get("/api/runtime/status"), get("/api/quests"), get("/api/history"), get("/api/queue"), get("/api/update"), get("/api/modes")]);
     Object.assign(store, { runtime: runtime.runtime, quests: quest.snapshot, history: past, queue: queue.items, modes: modes.modes, offline: false });
     if (store.runtime.state === "error" && before !== "error") toast(store.runtime.last_error || "Stopped by an error");
+    store.version = update.update.version;
     showUpdate(update.update);
     refresh();
 }
@@ -98,6 +99,7 @@ async function start() {
         Object.assign(store, { runtime: data.runtime, queue: data.queue, history: data.history, settings: data.settings, playstyles: data.playstyles, brawlers: data.brawlers });
         store.quests = (await get("/api/quests")).snapshot;
         store.modes = (await get("/api/modes")).modes;
+        store.version = (await get("/api/update")).update.version;
         const upstream = `<a href="https://github.com/PylaAI/PylaAI" target="_blank" rel="noreferrer">PylaAI ${data.app.version}</a>`;
         const license = '<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noreferrer">CC BY-NC 4.0</a>';
         setHTML($("#credits"), t("QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.", { upstream, license }));

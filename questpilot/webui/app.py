@@ -212,6 +212,10 @@ def create_app(pyla_main, start_discord_bot=False):
     def update_state():
         return jsonify({"ok": True, "update": updater.state()})
 
+    @app.post("/api/update/check")
+    def check_update():
+        return jsonify({"ok": True, "update": updater.check_now()})
+
     @app.post("/api/update/install")
     def install_update():
         updater.install(lambda: runtime_manager.get_status()["is_running"])

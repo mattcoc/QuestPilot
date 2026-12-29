@@ -2,6 +2,7 @@ import os
 import time
 
 import cv2
+import numpy as np
 from questpilot.utils import (
     count_hsv_pixels,
     load_toml_as_dict, config_bool, load_brawlers_info,
@@ -12,6 +13,13 @@ from questpilot.match.state_finder import is_in_loading_screen
 # Idle checks in a row (cfg time_thresholds "idle" apart) that must see the idle-disconnect screen before tapping. With
 # the default 3 s, 6 s: longer than the Android splash and black frame at app start.
 IDLE_CONFIRM_CHECKS = 3
+DIALOG_SHARE = 0.75
+
+
+def is_dialog(area):
+    """A window of Android in the colour of any device: one flat colour behind a few words."""
+    area = area[::4, ::4].astype(np.int16)
+    return bool((np.abs(area - np.median(area, axis=(0, 1))).max(axis=2) <= 6).mean() > DIALOG_SHARE)
 
 
 class LobbyAutomation:
@@ -51,6 +59,8 @@ class LobbyAutomation:
                     pass
             if gray_pixels > self.gray_pixels_treshold:
                 matching_bounds += 1
+        if not matching_bounds and is_dialog(frame[y_start:y_end, x_start:x_end]):
+            matching_bounds = 1
         self._idle_checks_in_a_row = self._idle_checks_in_a_row + 1 if matching_bounds else 0
         if not matching_bounds:
             return

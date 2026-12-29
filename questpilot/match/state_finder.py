@@ -123,6 +123,8 @@ def get_in_game_state(image, playing=False):
         if should_print_debug_info: print("Checking for match result...")
         game_result = is_in_end_of_a_match(image)
         if game_result: return f"end_{game_result}"
+        # The replay before the results shows the player too: it looks like a match that never ends.
+        if is_in_highlight(image): return "highlight"
         if playing: return "match"
         if should_print_debug_info: print("Checking for loading screen...")
         if is_in_loading_screen(image): return "loading"
@@ -190,6 +192,10 @@ def is_in_lobby(image) -> bool:
 
 def is_in_end_of_a_match(image):
     return find_game_result(image)
+
+
+def is_in_highlight(image):
+    return is_template_in_region(image, states_path + "game_highlight.png", region_data["game_highlight"], channel=GREEN)
 
 
 def is_in_trophy_reward(image):

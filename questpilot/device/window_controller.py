@@ -601,6 +601,9 @@ class WindowController:
             # Android's `input text` command uses %s to represent a space.
             # Right after the emulator starts this can take many seconds.
             self.device.shell(["input", "text", text.replace(" ", "%s")], timeout=25)
+            if self.real_device:
+                # Enter: the keyboard of the device would stay open over the game.
+                self.device.shell("input keyevent 66", timeout=5)
             return True
         except Exception as exc:
             print(f"Failed to type text through ADB: {exc}")

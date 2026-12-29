@@ -2,6 +2,7 @@ import { get, post, put, del, upload } from "./api.js";
 import { language, plural, setLanguage, t } from "./i18n.js";
 import { $, $$, attempt, confirmBox, dialog, esc, toast } from "./ui.js";
 import { offerTuning } from "./tuning.js";
+import { showUpdate } from "./main.js";
 
 const toggle = (section, key, label, help, more) => ({ section, key, label, help, type: "checkbox", ...more });
 const num = (section, key, label, help, more) => ({ section, key, label, help, type: "number", ...more });
@@ -156,6 +157,7 @@ function render() {
     const [, groups] = PAGES[page];
     const extra = page === "emulator" ? `<h2>${t("Settings for this PC")}</h2><p class="lead">${t("Reads the components, tests how fast they run the vision and changes the settings to suit them. The bot must be stopped.")}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="tuning">${t("Adapt to this PC")}</button></div>
             <h2>${t("Speed test")}</h2><p class="lead">${t("Measures how long it takes from an action to seeing it on screen. The bot must be stopped.")}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="benchmark">${t("Test the emulator")}</button></div>`
+        : page === "interface" ? `<h2>${t("Updates")}</h2><p class="lead">${t("This is QuestPilot {version}.", { version: store.version })}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="updates">${t("Look for updates")}</button></div>`
         : page === "advanced" ? `<h2>${t("Copy from another folder")}</h2><p class="lead">${t("Takes the settings from an older installation of PylaAI or QuestPilot. The bot must be stopped.")}</p><div class="actions" style="margin-top:16px"><button class="btn" data-tool="import">${t("Copy settings")}</button></div>
             <h2>${t("Back to the initial values")}</h2><div class="actions">${RESETS.map(([key, label]) => `<button class="btn small" data-reset="${key}" data-label="${esc(label)}">${t(label)}</button>`).join("")}</div>` : "";
     root.innerHTML = `<h1>${t("Settings")}</h1><p class="notice" ${store.runtime.is_running ? "" : "hidden"}>${t("Most changes apply the next time the bot is started.")}</p>
@@ -243,6 +245,18 @@ function devices() {
     });
 }
 
+async function updates() {
+    const button = $('[data-tool="updates"]', root);
+    button.disabled = true;
+    try {
+        const { update } = await post("/api/update/check");
+        showUpdate(update);
+        toast(update.latest ? t("QuestPilot {version} is available.", { version: update.latest }) : "You have the latest version.");
+    } finally {
+        button.disabled = false;
+    }
+}
+
 function importSettings() {
     dialog(t("Copy settings"), `<form><label class="field">${t("Folder")}<input type="text" name="folder" required placeholder="C:\\...\\cfg"></label><p data-status role="status"></p><div class="actions"><button class="btn" type="button" data-close>${t("Close")}</button><button class="btn" type="submit">${t("Copy settings")}</button></div></form>`,
         (box) => $("form", box).addEventListener("submit", async (event) => {
@@ -304,7 +318,7 @@ async function click(button) {
         render();
         $(`[data-page="${next}"]`, root).focus();
     } else if (tool) {
-        ({ devices, benchmark, tuning: () => offerTuning(store, render), import: importSettings, style: () => $("#styleFile", root).click() })[tool]();
+        return ({ devices, benchmark, updates, tuning: () => offerTuning(store, render), import: importSettings, style: () => $("#styleFile", root).click() })[tool]();
     } else if (forget) {
         if (!await confirmBox(t("Delete “{name}”?", { name: t(label) }), t("You will have to enter it again to use it."), t("Delete"))) return;
         store.settings.webhook = await put("/api/settings/webhook", { [forget]: "", _clear_secrets: [forget] });

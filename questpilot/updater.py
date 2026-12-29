@@ -80,6 +80,18 @@ def watch(enabled):
     threading.Thread(target=loop, daemon=True, name="updates").start()
 
 
+def check_now():
+    import requests
+
+    if state()["status"] in ("idle", "error"):
+        try:
+            check()
+        except requests.RequestException as e:
+            print(f"Could not look for updates ({type(e).__name__}).")
+            raise ValueError("GitHub is not answering. Try again later.")
+    return state()
+
+
 def install(is_running):
     with _lock:
         if not installable() or not _state["latest"]:

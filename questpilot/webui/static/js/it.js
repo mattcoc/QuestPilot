@@ -194,6 +194,7 @@ export const IT = {
     "For {name}, best first: {modes}.": "Per {name}, dalla migliore: {modes}.", "Picks the mode that suits the brawler.": "Sceglie la modalità più adatta al brawler.", "Stays in the mode you select in the game.": "Resta nella modalità che scegli nel gioco.",
     "{mode} is not open: playing {other} until it is.": "{mode} non è aperta: intanto gioca a {other}.", "{mode} is not open: the bot plays the mode in the lobby until it is.": "{mode} non è aperta: intanto il bot gioca la modalità nella lobby.",
     "Open Brawl Stars in the lobby, in English. The bot plays your list and changes brawler when a goal is reached.": "Apri Brawl Stars nella lobby, in inglese. Il bot gioca la tua lista e cambia brawler quando un obiettivo è raggiunto.",
+    "Updates": "Aggiornamenti", "This is QuestPilot {version}.": "Questa è la versione {version} di QuestPilot.", "Look for updates": "Cerca aggiornamenti", "You have the latest version.": "Hai già l'ultima versione.", "GitHub is not answering. Try again later.": "GitHub non risponde. Riprova più tardi.",
     "Look for new versions": "Cerca nuove versioni", "Every six hours, on the QuestPilot page on GitHub. Nothing is installed until you choose to.": "Ogni sei ore, sulla pagina di QuestPilot su GitHub. Niente viene installato finché non lo decidi tu.",
 
     "Settings for this PC": "Impostazioni per questo PC",

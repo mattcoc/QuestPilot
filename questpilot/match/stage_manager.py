@@ -98,6 +98,7 @@ class StageManager:
             'friend_menu': self.close_friend_menu,
             'trophy_reward': lambda: self.window_controller.press("proceed"),
             'prestige_milestone': lambda: self.window_controller.press("continue_or_equip"),
+            'highlight': self.skip_highlight,
             'end_draw': self.end_game,
             'end_victory': self.end_game,
             'end_defeat': self.end_game,
@@ -671,7 +672,14 @@ class StageManager:
             result.delta = gain
         return result
 
+    def skip_highlight(self):
+        self.window_controller.release_movement()
+        self.window_controller.press("proceed")
+        sleep_ui(1)
+
     def end_game(self):
+        # A tablet ignores the taps on the buttons while another finger holds the joystick.
+        self.window_controller.release_movement()
         screenshot = self.window_controller.screenshot()
 
         current_state = get_state(screenshot)

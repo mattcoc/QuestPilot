@@ -83,7 +83,7 @@ The first start downloads the ball detection model from [its author's repository
 
 ### Updates
 
-QuestPilot looks for a new release on GitHub when it starts and every six hours, and shows it at the top of the window. Nothing is installed until you press **Update**: it then downloads the release, checks it and opens again. Your settings, brawler list, history and results stay. If you edited a play style that came with QuestPilot, your version is kept next to the new one with "(yours)" in its name.
+QuestPilot looks for a new release on GitHub when it starts and every six hours, and shows it at the top of the window. To look right away, press **Look for updates** in **Settings > Interface**. Nothing is installed until you press **Update**: it then downloads the release, checks it and opens again. Your settings, brawler list, history and results stay. If you edited a play style that came with QuestPilot, your version is kept next to the new one with "(yours)" in its name.
 
 You can turn the check off in the settings. If an update cannot be completed, the previous version comes back and `update.log` says why.
 
