@@ -1,0 +1,48 @@
+name: Release draft
+
+on:
+  push:
+    branches: [main]
+    paths: [questpilot/__init__.py]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install --no-deps rapidocr-onnxruntime==1.4.4
+          python -m pip freeze
+      - name: Build
+        run: python tools/build.py
+      - name: Open the program
+        run: python tools/check_build.py
+      - name: Save the draft
+        shell: bash
+        run: |
+          version=$(python -c "from questpilot import __version__; print(__version__)")
+          tag="v$version"
+          source="dist/QuestPilot-$version-source.zip"
+          git archive --format=zip --prefix="QuestPilot-$version/" -o "$source" HEAD
+          if state=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            [ "$state" = true ] || { echo "$tag is already published."; exit 1; }
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "QuestPilot $version" --notes "Draft: write the notes before publishing."
+          fi
+          gh release upload "$tag" "dist/QuestPilot-$version-windows.zip" "$source" --clobber
+          sha256sum dist/*.zip
