@@ -526,23 +526,7 @@ def _send_message(message, screenshot) -> None:
             print(f"Error sending Telegram notification: {type(e).__name__}")
 
 
-DEFAULT_DISCORD_LINK = "https://discord.gg/xUusk3fw4A"
-_discord_link = None
-
-
-def get_discord_link():
-    """Asked once: QuestPilot must start, and its page load, while the API is down."""
-    global _discord_link
-    if _discord_link is None:
-        _discord_link = DEFAULT_DISCORD_LINK
-        if api_base_url != "localhost":
-            try:
-                response = requests.get(f'https://{api_base_url}/get_discord_link', timeout=3)
-                if response.status_code == 200:
-                    _discord_link = response.json().get('link') or DEFAULT_DISCORD_LINK
-            except (requests.RequestException, ValueError):
-                pass
-    return _discord_link
+DISCORD_LINK = "https://discord.gg/9R7T4YqW3D"
 
 
 def get_online_wall_model_hash():

@@ -4,6 +4,8 @@ export const IT = {
     "Stopped by an error": "Fermato da un errore", "Stopped": "Fermo", "QuestPilot is not answering": "QuestPilot non risponde",
     "QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.": "QuestPilot è una versione modificata di {upstream}, con licenza {license}. Non è affiliato a Supercell.",
     "QuestPilot could not load": "QuestPilot non si è caricato", "Reload the page. If it happens again, restart QuestPilot.": "Ricarica la pagina. Se succede ancora, riavvia QuestPilot.",
+    "QuestPilot on Discord": "QuestPilot su Discord", "Join the QuestPilot Discord": "Entra nel Discord di QuestPilot", "Join the server": "Entra nel server",
+    "Get help with the setup, report bugs, suggest ideas and hear about new versions.": "Trovi aiuto per la configurazione, segnali i problemi, proponi idee e scopri le nuove versioni.",
     "Anonymous user count": "Conteggio anonimo degli utenti",
     "Once a day this sends a random install ID and the version to the PylaAI project, which QuestPilot is based on, so it can count its users. No player tag, account or token is sent.": "Una volta al giorno invia un ID di installazione casuale e la versione al progetto PylaAI, su cui si basa QuestPilot, per contare gli utenti. Non invia tag giocatore, account o token.",
     "Don't send": "Non inviare", "Send": "Invia",

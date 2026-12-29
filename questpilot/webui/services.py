@@ -25,7 +25,7 @@ from questpilot.utils import (
     clean_queue,
     compile_playstyle,
     get_brawler_list,
-    get_discord_link,
+    DISCORD_LINK,
     get_announcements,
     get_latest_version,
     get_playstyles_list,
@@ -1036,7 +1036,6 @@ class WebDataService:
         }
 
     def get_bootstrap_payload(self) -> dict[str, Any]:
-        discord_link = get_discord_link()
         auth_payload = self.get_auth_state()
         return {
             "app": {
@@ -1052,8 +1051,8 @@ class WebDataService:
             "runtime": self.runtime_manager.get_status(),
             "links": {
                 "discord": {
-                    "label": discord_link,
-                    "url": discord_link,
+                    "label": DISCORD_LINK,
+                    "url": DISCORD_LINK,
                     "icon_url": "/api/assets/support/discord_logo.png",
                 },
                 "patreon": {

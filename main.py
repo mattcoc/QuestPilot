@@ -167,7 +167,7 @@ from questpilot.match.stage_manager import StageManager
 from questpilot.match.state_finder import get_state
 from questpilot.match.time_management import TimeManagement
 from questpilot.utils import load_toml_as_dict, current_wall_model_is_latest, api_base_url, load_pyla_script, save_brawler_data, \
-    clean_queue, get_discord_link, normalize_brawler_filename
+    clean_queue, DISCORD_LINK, normalize_brawler_filename
 from questpilot.utils import get_brawler_list, update_missing_brawlers_info, check_version, notify_user, update_wall_model_classes, get_latest_wall_model_file, cprint
 from questpilot.device.window_controller import WindowController
 
@@ -729,7 +729,7 @@ if __name__ == "__main__" and CLI_ARGS.benchmark:
 
 if __name__ == "__main__":
     print(f"Starting QuestPilot {__version__}, based on PylaAI")
-    print("PylaAI Discord:", get_discord_link())
+    print("QuestPilot Discord:", DISCORD_LINK)
     from questpilot.webui import create_app
 
     if getattr(sys, "frozen", False):

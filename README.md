@@ -9,6 +9,10 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 > [!WARNING]
 > Bots are against the Supercell terms of service: an account that uses one can be banned. QuestPilot is not affiliated with Supercell. Use it at your own risk.
 
+<p align="center">
+  <a href="https://discord.gg/9R7T4YqW3D"><img src="docs/discord.png" width="720" alt="Join the QuestPilot Discord: setup help, bug reports, ideas and new versions"></a>
+</p>
+
 ## Features
 
 **Quests**
@@ -181,7 +185,7 @@ Built with OpenCV, ONNX Runtime, RapidOCR, scrcpy, Flask and pywebview.
 
 ## Credits
 
-QuestPilot is a modified version of [PylaAI](https://github.com/PylaAI/PylaAI) v0.8.23 and would not exist without it. It is not made or supported by the PylaAI team, so please do not ask them for help with QuestPilot.
+QuestPilot is a modified version of [PylaAI](https://github.com/PylaAI/PylaAI) v0.8.23 and would not exist without it. It is not made or supported by the PylaAI team, so please do not ask them for help with QuestPilot: ask on the [QuestPilot Discord](https://discord.gg/9R7T4YqW3D).
 
 - **PylaAI developers**: ivanyordanovgt (original author), AngelFireLA (main developer), awarzu
 - **PylaAI contributors**: Maayan080, simonrejzek, bocchi-the-cat, Ariko842, Nauwk07, aetherwtff, fazelukario, k00shi, mydd7, Elpo55

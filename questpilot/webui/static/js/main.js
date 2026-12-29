@@ -25,6 +25,17 @@ function showUpdate({ latest, notes, status, progress, error, installable }) {
     setHTML(bar, `<span>${esc(text)}</span>${idle ? `<a href="${esc(notes)}" target="_blank" rel="noreferrer">${t("What's new")}</a>${installable ? `<button class="btn small" data-update>${t(status === "error" ? "Try again" : "Update")}</button>` : ""}` : ""}`);
 }
 
+function showDiscord({ url }) {
+    const link = $("#discord");
+    link.href = url;
+    link.title = t("QuestPilot on Discord");
+    link.setAttribute("aria-label", link.title);
+    link.hidden = false;
+    setHTML($("#community"), `<span class="discord-logo"><img src="/static/discord.png" width="44" height="34" alt=""></span>
+        <div><h2>${t("Join the QuestPilot Discord")}</h2><p>${t("Get help with the setup, report bugs, suggest ideas and hear about new versions.")}</p></div>
+        <a class="btn" href="${esc(url)}" target="_blank" rel="noreferrer">${t("Join the server")}</a>`);
+}
+
 function route() {
     const name = location.hash.slice(1).split("/")[0];
     const next = Object.hasOwn(VIEWS, name) ? name : "quests";
@@ -32,6 +43,7 @@ function route() {
     current = next;
     $("#nav").innerHTML = Object.entries(LABELS).map(([key, label]) =>
         `<a href="#${key}" ${key === next ? 'aria-current="page"' : ""}>${t(label)}</a>`).join("");
+    $("#community").hidden = next !== "quests";
     document.title = `${t(LABELS[next])} · QuestPilot`;
     const view = $("#view");
     const fresh = document.createElement("main");
@@ -89,6 +101,7 @@ async function start() {
         const upstream = `<a href="https://github.com/PylaAI/PylaAI" target="_blank" rel="noreferrer">PylaAI ${data.app.version}</a>`;
         const license = '<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noreferrer">CC BY-NC 4.0</a>';
         setHTML($("#credits"), t("QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.", { upstream, license }));
+        showDiscord(data.links.discord);
         $("#update").addEventListener("click", async (event) => {
             if (!event.target.closest("[data-update]")) return;
             try {
