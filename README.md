@@ -123,7 +123,7 @@ The game can run on a real Android device, so the PC only runs the bot. It does 
 2. Connect it with a USB cable, unlock it and allow the PC.
 3. In **Settings > Emulator > Tablet or phone**, press **Find** and choose it.
 
-While the bot plays, the screen is set to 16:9 and stays on; Brawl Stars opens again after the change. Both go back when the bot stops. If the cable comes out first, connect the device and open QuestPilot again, or run `adb shell wm size reset`.
+While the bot plays, the screen is set to 16:9 and stays on; Brawl Stars opens again after the change. Both go back when the bot stops. If the cable comes out first, connect the device again with QuestPilot open, or run `adb shell wm size reset`.
 
 ## Telegram and Discord
 

@@ -9,6 +9,7 @@ import mimetypes
 from pathlib import Path
 import secrets
 import threading
+import time
 from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, render_template, request, send_file
@@ -27,6 +28,8 @@ from .services import WebDataService
 
 # Windows can have .js registered as text/plain, and browsers refuse modules served that way.
 mimetypes.add_type("text/javascript", ".js")
+
+RESTORE_SECONDS = 10
 
 
 class _SuppressRuntimeStatusPolling(logging.Filter):
@@ -100,11 +103,14 @@ def _start_discord_bot_thread(app: Flask):
         discord_thread.start()
 
 
-def _restore_screens():
+def _restore_screens(is_running):
+    """A device that was not connected when the bot stopped gets its screen back as soon as it is."""
     from questpilot.device import screen_size
-    if screen_size.pending():
-        from adbutils import adb
-        screen_size.restore_pending(adb)
+    while True:
+        if screen_size.pending() and not is_running():
+            from adbutils import adb
+            screen_size.restore_pending(adb)
+        time.sleep(RESTORE_SECONDS)
 
 
 def create_app(pyla_main, start_discord_bot=False):
@@ -128,7 +134,7 @@ def create_app(pyla_main, start_discord_bot=False):
     app.config["discord_bot_lock"] = threading.Lock()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
     _configure_request_logging()
-    threading.Thread(target=_restore_screens, daemon=True, name="screen-size").start()
+    threading.Thread(target=_restore_screens, args=(lambda: runtime_manager.get_status()["is_running"],), daemon=True, name="screen-size").start()
     updater.watch(lambda: data_service.get_settings_payload("general")["check_updates"])
 
     def _parsed_request_host():

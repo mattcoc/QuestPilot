@@ -1,7 +1,7 @@
 """Gives a real tablet or phone the 16:9 screen the bot expects while it plays, always on, and puts its own back at the end.
 
-What it had stays in cfg/screen_size.json until it is back: when the cable comes out first, the next opening of
-QuestPilot, search for devices or end of a run restores it.
+What it had stays in cfg/screen_size.json until it is back: when the cable comes out first, QuestPilot restores it as
+soon as the device is connected again and the bot is not running.
 """
 import json
 import re
@@ -87,7 +87,7 @@ def restore(device):
         if _stay_on(device) != stay_on:
             raise RuntimeError("it still stays on")
     except Exception as error:
-        print(f"The screen of the device is not back as it was yet ({error}): connect it and open QuestPilot again.")
+        print(f"The screen of the device is not back as it was yet ({error}): keep it connected with QuestPilot open.")
         return
     sizes.pop(device.serial)
     _save(sizes)
