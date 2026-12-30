@@ -10,7 +10,15 @@ import * as settings from "./settings.js";
 import { offerTuning } from "./tuning.js";
 
 const VIEWS = { quests, brawlers, coach, history, log, settings };
-const LABELS = { quests: "Quests", brawlers: "Brawlers", coach: "Coach", history: "History", log: "Log", settings: "Settings" };
+const LABELS = { quests: "Dashboard", brawlers: "Brawlers", coach: "Coach", history: "History", log: "Log", settings: "Settings" };
+const icons = {
+    quests: "M3 3h7v10H3z M14 3h7v6h-7z M3 17h7v4H3z M14 13h7v8h-7z",
+    brawlers: "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 0 1 16 0",
+    coach: "M4 20v-8 M9 20V5 M14 20v-6 M19 20V9",
+    history: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2",
+    log: "M4 6h16 M4 12h16 M4 18h10",
+    settings: "M3 7h4m4 0h10 M3 17h10m4 0h4 M9 5a2 2 0 1 0 0 4 2 2 0 1 0 0-4 M15 15a2 2 0 1 0 0 4 2 2 0 1 0 0-4",
+};
 const STATES = { running: "Running", pausing: "Pausing after this match", paused: "Paused", waiting: "On a break", stopping: "Stopping", error: "Stopped by an error", idle: "Stopped" };
 export const store = {};
 let current;
@@ -41,8 +49,11 @@ function route() {
     const next = Object.hasOwn(VIEWS, name) ? name : "quests";
     VIEWS[current]?.leave?.();
     current = next;
+    const previous = $("#nav [aria-current]")?.offsetTop;
     $("#nav").innerHTML = Object.entries(LABELS).map(([key, label]) =>
-        `<a href="#${key}" ${key === next ? 'aria-current="page"' : ""}>${t(label)}</a>`).join("");
+        `<a href="#${key}" ${key === next ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[key]}"/></svg>${t(label)}</a>`).join("");
+    const active = $("#nav [aria-current]");
+    if (previous != null) active.style.setProperty("--travel", `${previous - active.offsetTop}px`);
     $("#community").hidden = next !== "quests";
     document.title = `${t(LABELS[next])} · QuestPilot`;
     const view = $("#view");
@@ -51,13 +62,22 @@ function route() {
     fresh.tabIndex = -1;
     view.replaceWith(fresh);
     VIEWS[next].show(fresh, store);
+    if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+        fresh.querySelectorAll(".bar span").forEach((fill, index) => {
+            fill.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], {
+                duration: 540, delay: 90 + Math.min(index, 10) * 30, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards",
+            });
+        });
+    }
     scrollTo(0, 0);
 }
 
 export function refresh() {
     const state = store.runtime.state;
     const label = $("#runState");
-    label.textContent = t(STATES[state] || state);
+    const text = t(STATES[state] || state);
+    if (label.textContent !== text) label.textContent = text;
+    label.dataset.state = state;
     label.toggleAttribute("data-on", store.runtime.is_running);
     VIEWS[current]?.update?.(store);
 }
@@ -78,6 +98,7 @@ async function loop() {
         await poll();
     } catch (_) {
         store.offline = true;
+        $("#runState").dataset.state = "error";
         $("#runState").textContent = t("QuestPilot is not answering");
     }
     setTimeout(loop, 2000);
@@ -104,6 +125,7 @@ async function start() {
         const license = '<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noreferrer">CC BY-NC 4.0</a>';
         setHTML($("#credits"), t("QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.", { upstream, license }));
         showDiscord(data.links.discord);
+        $("#support span").textContent = t("Support");
         $("#support").title = t("Support my work on Ko-fi. It is optional and unlocks nothing.");
         $("#update").addEventListener("click", async (event) => {
             if (!event.target.closest("[data-update]")) return;

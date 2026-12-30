@@ -8,7 +8,7 @@ from PIL import Image
 from questpilot.chat.bot_profile import set_discord
 from questpilot.chat import commands as remote
 from questpilot.goals.coach import apply_suggestion, report
-from questpilot.chat.messages import COMMANDS, STATES, brawlers_message, coach_buttons, coach_message, help_message, mode_label, quests_message, status_message
+from questpilot.chat.messages import COMMANDS, STATES, brawlers_message, coach_page, help_message, mode_label, quests_message, status_message
 from questpilot.goals.game_modes import MODES, NOT_PLAYED, mode_name
 from questpilot.goals.quests import load_snapshot, quests_wanted
 from questpilot.utils import load_toml_as_dict
@@ -122,9 +122,10 @@ class DiscordBot:
         else:
             await interaction.response.send_message(embed=discord.Embed.from_dict(message.embed()), ephemeral=True)
 
-    def coach_view(self, current):
+    def coach_view(self, page=0, focus=None):
         """The buttons under /coach. Discord lets a private answer be edited for 15 minutes."""
         view = discord.ui.View(timeout=840)
+        message, buttons = coach_page(report(), page, focus)
 
         def add(text, key, on):
             button = discord.ui.Button(label=text[:80], style=discord.ButtonStyle.primary if on else discord.ButtonStyle.secondary)
@@ -132,19 +133,23 @@ class DiscordBot:
             async def pressed(interaction):
                 if not await self.require_authorized_user(interaction):
                     return
-                try:
-                    apply_suggestion(key, on)
-                except ValueError:
-                    pass
-                updated = report()
-                await interaction.response.edit_message(embed=discord.Embed.from_dict(coach_message(updated).embed()), view=self.coach_view(updated))
+                if on is None:
+                    updated = self.coach_view(page=key)
+                else:
+                    try:
+                        apply_suggestion(key, on)
+                    except ValueError:
+                        await interaction.response.send_message("This suggestion is no longer available.", ephemeral=True)
+                        return
+                    updated = self.coach_view(focus=key)
+                await interaction.response.edit_message(**updated)
 
             button.callback = pressed
             view.add_item(button)
 
-        for item in coach_buttons(current):
+        for item in buttons:
             add(*item)
-        return view
+        return {"embed": discord.Embed.from_dict(message.embed()), "view": view}
 
     async def follow(self, interaction, waiting, wanted, text):
         """Tell the user when the state they asked for is reached."""
@@ -183,9 +188,7 @@ class DiscordBot:
 
         @command("coach", COMMANDS["coach"])
         async def coach(interaction):
-            current = report()
-            await interaction.response.send_message(embed=discord.Embed.from_dict(coach_message(current).embed()),
-                                                    view=self.coach_view(current), ephemeral=True)
+            await interaction.response.send_message(**self.coach_view(), ephemeral=True)
 
         @command("screenshot", COMMANDS["screenshot"])
         async def screenshot(interaction):

@@ -8,7 +8,7 @@ from PIL import Image
 from questpilot.chat.bot_profile import set_telegram
 from questpilot.chat import commands as remote
 from questpilot.goals.coach import apply_suggestion, report
-from questpilot.chat.messages import COMMANDS, Message, brawlers_message, coach_buttons, coach_message, help_message, mode_buttons, quests_message, status_message
+from questpilot.chat.messages import COMMANDS, Message, brawlers_message, coach_page, help_message, mode_buttons, quests_message, status_message
 from questpilot.goals.quests import load_snapshot, quests_wanted
 from questpilot.utils import load_toml_as_dict
 
@@ -41,10 +41,11 @@ class TelegramBot:
     def send(self, token, chat_id, message):
         self.call(token, "sendMessage", data={"chat_id": chat_id, "text": message.telegram(), "parse_mode": "HTML"})
 
-    def show_coach(self, token, chat_id, message_id=None):
-        current = report()
-        self.show(token, chat_id, coach_message(current), [
-            [{"text": text, "callback_data": f"coach:{int(on)}:{key}"}] for text, key, on in coach_buttons(current)], message_id)
+    def show_coach(self, token, chat_id, message_id=None, page=0, focus=None):
+        message, buttons = coach_page(report(), page, focus)
+        self.show(token, chat_id, message, [
+            [{"text": text, "callback_data": f"coach_page:{key}" if on is None else f"coach:{int(on)}:{key}"}]
+            for text, key, on in buttons], message_id)
 
     def show_modes(self, token, chat_id, text="", message_id=None):
         message = remote.run(self.bot, "mode", text)
@@ -71,6 +72,10 @@ class TelegramBot:
             self.call(token, "answerCallbackQuery", json={"callback_query_id": query["id"]})
             self.show_modes(token, chat_id, rest, message.get("message_id"))
             return
+        if action == "coach_page" and rest.isdecimal():
+            self.call(token, "answerCallbackQuery", json={"callback_query_id": query["id"]})
+            self.show_coach(token, chat_id, message.get("message_id"), page=int(rest))
+            return
         on, _, key = rest.partition(":")
         if action != "coach":
             return
@@ -80,7 +85,7 @@ class TelegramBot:
         except ValueError:
             answer = "This suggestion is no longer available."
         self.call(token, "answerCallbackQuery", json={"callback_query_id": query["id"], "text": answer})
-        self.show_coach(token, chat_id, message.get("message_id"))
+        self.show_coach(token, chat_id, message.get("message_id"), focus=key)
 
     def send_screenshot(self, token, chat_id):
         window_controller = self.bot.window_controller

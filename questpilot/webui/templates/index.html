@@ -7,18 +7,35 @@
     <title>QuestPilot</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/questpilot.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/appearance.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/titlebar.css') }}">
     <script>
-        try { document.documentElement.dataset.theme = localStorage.getItem("questpilotTheme") || "auto"; } catch (_) {}
+        const root = document.documentElement;
+        root.dataset.style = "win11";
+        root.dataset.theme = "default";
+        try {
+            root.dataset.style = localStorage.getItem("questpilotStyle") || "win11";
+            root.dataset.theme = localStorage.getItem("questpilotTheme") || "default";
+        } catch {}
     </script>
     <script type="module" src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/titlebar.js') }}"></script>
 </head>
 <body>
+    <div id="titlebar" hidden>
+        <span><img src="{{ url_for('static', filename='logo.svg') }}" width="17" height="17" alt="">QuestPilot</span>
+        <div class="caption-buttons">
+            <button data-window="minimize"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
+            <button data-window="toggle"><svg viewBox="0 0 12 12"><path d="M1.5 1.5h9v9h-9z"/></svg></button>
+            <button data-window="close"><svg viewBox="0 0 12 12"><path d="M1 1l10 10M11 1L1 11"/></svg></button>
+        </div>
+    </div>
     <header class="masthead">
-        <a class="brand" href="#quests"><img src="{{ url_for('static', filename='logo.svg') }}" width="32" height="32" alt=""><span>QuestPilot</span></a>
-        <nav id="nav" class="nav"></nav>
+        <a class="brand" href="#quests"><img src="{{ url_for('static', filename='logo.svg') }}" width="21" height="21" alt=""><span>QuestPilot</span></a>
+        <nav id="nav" class="nav" aria-label="Main"></nav>
         <a id="runState" class="run-state" href="#quests" role="status"></a>
         <a id="support" class="support" href="https://ko-fi.com/rubbs3d" target="_blank" rel="noreferrer"><img src="{{ url_for('static', filename='kofi.png') }}" width="30" height="24" alt=""><span>Support</span></a>
-        <a id="discord" class="discord" target="_blank" rel="noreferrer" hidden><img src="{{ url_for('static', filename='discord.png') }}" width="24" height="18" alt=""></a>
+        <a id="discord" class="discord" target="_blank" rel="noreferrer" hidden><img src="{{ url_for('static', filename='discord.png') }}" width="24" height="18" alt=""><span>Discord</span></a>
     </header>
     <div id="update" class="update" role="status" hidden></div>
     <main id="view" tabindex="-1"></main>

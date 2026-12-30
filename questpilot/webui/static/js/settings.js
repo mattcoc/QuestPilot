@@ -74,7 +74,8 @@ const PAGES = {
     ]]]],
     interface: ["Interface", [["", [
         choice("local", "language", "Language", "", [["en", "English"], ["it", "Italiano"]]),
-        choice("local", "theme", "Theme", "", [["auto", "Same as Windows"], ["light", "Light"], ["dark", "Dark"]]),
+        choice("local", "style", "Style", "", [["win11", "Windows 11"], ["win10", "Windows 10"], ["win7", "Windows 7"], ["xp", "Windows XP"], ["win98", "Windows 98"], ["mac", "macOS"], ["linux", "Linux"]]),
+        choice("local", "theme", "Theme", "", [["default", "Style default"], ["auto", "System"], ["light", "Light"], ["dark", "Dark"]]),
         choice("general", "interface_mode", "Open in", "Needs a full restart. With no window, the interface stays reachable at its address.", [["desktop", "Its own window"], ["browser", "The browser"], ["headless", "No window"]]),
         toggle("general", "auto_load_queue_on_startup", "Remember the brawler list", "Loads the last list when QuestPilot opens."),
         toggle("general", "check_updates", "Look for new versions", "Every six hours, on the QuestPilot page on GitHub. Nothing is installed until you choose to."),
@@ -116,6 +117,7 @@ let root, store, page = "play";
 
 const local = {
     get language() { return language; },
+    get style() { return document.documentElement.dataset.style; },
     get theme() { return document.documentElement.dataset.theme || "auto"; },
 };
 
@@ -193,8 +195,12 @@ async function save(input) {
     const value = input.type === "checkbox" ? input.checked : input.value.trim();
     if (section === "local") {
         if (key === "language") return setLanguage(value);
-        localStorage.setItem("questpilotTheme", value);
-        document.documentElement.dataset.theme = value;
+        document.documentElement.dataset[key] = value;
+        try {
+            localStorage.setItem(key === "style" ? "questpilotStyle" : "questpilotTheme", value);
+        } catch {
+            toast("Appearance changed for this session only.");
+        }
         return;
     }
     if (input.type === "password" && !value) return;

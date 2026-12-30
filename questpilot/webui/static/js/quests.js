@@ -53,9 +53,9 @@ function goalList(store) {
     const { queue, runtime } = store;
     if (!queue.length) return "";
     return `<div class="section-head"><h2>${t("Your list")}</h2><a href="#brawlers">${t("Change the list")}</a></div>
-        <ul>${queue.map((item, i) => `<li class="quest goal"><div class="crew">${portrait(item.brawler, runtime.is_running && !i ? "current" : "")}</div>
+        <ul>${queue.map((item, i) => `<li class="quest goal" ${runtime.is_running && !i ? 'aria-current="step"' : ""}><div class="crew">${portrait(item.brawler, runtime.is_running && !i ? "current" : "")}</div>
             <div><p class="quest-title">${title(item.brawler)}</p>${item.automatically_pick ? "" : `<p class="muted">${t("Select it yourself in the game: it is not picked automatically.")}</p>`}</div>
-            <div class="progress">${bar(item.current_value, item.push_until, goalText(item))}<span class="num">${goalText(item)}</span></div></li>`).join("")}</ul>
+            <div class="progress">${bar(item.current_value, item.push_until, goalText(item))}<span class="num">${goalText(item)}<b>${item.push_until ? Math.min(100, Math.floor(100 * item.current_value / item.push_until)) : 0}%</b></span></div></li>`).join("")}</ul>
         <p class="lead">${t("The bot stops when every goal is reached.")}</p>`;
 }
 
@@ -108,22 +108,21 @@ function now(store) {
     const buttons = !queue.length ? `<a class="btn primary" href="#brawlers">${t("Choose brawlers")}</a>`
         : !on || runtime.state === "paused"
             ? `<button class="btn primary" data-run="start">${t(on ? "Resume" : "Start")}</button>`
-            : `<button class="btn primary" data-run="pause" ${runtime.state !== "running" ? "disabled" : ""}>${t("Pause")}</button>`;
+            : `<button class="btn primary" title="${t("Pause after this match")}" data-run="pause" ${runtime.state !== "running" ? "disabled" : ""}>${t("Pause")}</button>`;
     const session = history.session_summary;
-    return `<div class="choice" role="group" aria-label="${t("What to play for")}">${[["quests", "Quests", doQuests], ["trophies", "Trophies", !doQuests]].map(([key, label, active]) =>
-        `<button type="button" data-run="${key}" aria-pressed="${active}">${t(label)}</button>`).join("")}</div>
-        <div class="now">${queue.length && name ? portrait(name, "big") : ""}<div><h1>${heading}</h1><p class="muted">${text}</p></div></div>
+    return `<div class="now">${queue.length && name ? portrait(name, "big") : ""}<div><h2>${heading}</h2><p class="muted">${text}</p></div></div>
         ${runtime.state === "error" ? `<p class="error">${esc(t(runtime.last_error))}</p>` : ""}
         ${!doQuests || settings.bot.trophies_after_quests ? modePicker(store) : ""}
         <div class="actions">${buttons}
             ${on ? `<button class="btn" data-run="stop" ${runtime.state === "stopping" ? "disabled" : ""}>${t("Stop")}</button>` : ""}
             ${doQuests ? `<label class="check"><input type="checkbox" id="after" ${settings.bot.trophies_after_quests ? "checked" : ""}><span>${t("After the quests, play for trophies")}</span></label>` : ""}
             ${doQuests ? `<label class="check"><input type="checkbox" id="modes" ${settings.bot.change_mode ? "checked" : ""}><span>${t("Change game mode for the quests")}</span></label>` : ""}
-            ${runtime.state === "pausing" ? `<span class="muted">${t("The match in progress is finished first.")}</span>` : ""}
+            ${runtime.state === "pausing" ? `<span class="pause-note">${t("Waiting for this match to end. No new match will start.")}</span>` : ""}
         </div>
-        ${on ? `<div class="session"><span>${plural(session.total_matches, "{n} match", "{n} matches")}</span>
-            <span>${plural(session.wins, "{n} win", "{n} wins")}</span>
-            <span>${t("{n} trophies", { n: signed(session.trophy_delta) })}</span><span id="clock">${t("on for {time}", { time: `<span></span>` })}</span></div>` : ""}`;
+        ${on ? `<div class="session"><span><strong>${number(session.total_matches)}</strong>${t(session.total_matches === 1 ? "match" : "matches")}</span>
+            <span><strong>${number(session.wins)}</strong>${t(session.wins === 1 ? "win" : "wins")}</span>
+            <span><strong>${signed(session.trophy_delta)}</strong>${t("trophies")}</span>
+            <span id="clock"><strong>00:00:00</strong>${t("running time")}</span></div>` : ""}`;
 }
 
 function pass(data) {
@@ -166,10 +165,12 @@ async function shot(store) {
     if (!box?.isConnected) return;
     if (store.runtime.is_running && !document.hidden) {
         const blob = await get("/api/screenshot").catch(() => null);
-        if (blob && box.isConnected) {
+        if (!box.isConnected) return;
+        box.classList.toggle("stale", !blob && !!shotUrl);
+        if (blob && store.runtime.is_running) {
             const url = URL.createObjectURL(blob);
             box.innerHTML = `<img src="${url}" alt="${t("The game right now")}">`;
-            URL.revokeObjectURL(shotUrl);
+            if (shotUrl) URL.revokeObjectURL(shotUrl);
             shotUrl = url;
         }
     }
@@ -181,6 +182,7 @@ async function run(action, store) {
         const wanted = action === "quests";
         if (store.settings.bot.do_quests === wanted) return;
         store.settings.bot = await put("/api/settings/bot", { do_quests: wanted });
+        if (root.isConnected) update(store);
         if (store.runtime.is_running) toast("It changes at the next lobby, after this match.");
     } else await post(`/api/runtime/${action}`);
     await poll();
@@ -188,7 +190,35 @@ async function run(action, store) {
 
 export function show(element, store) {
     root = element;
-    root.innerHTML = `<div class="flight"><section id="now" class="panel"></section><div class="side"><div id="shot" class="shot"></div><div id="pass"></div></div></div><section id="list" class="section"></section>`;
+    root.innerHTML = `<h1>${t("Dashboard")}</h1><div class="flight"><section class="panel">
+        <div class="choice" role="group" aria-label="${t("What to play for")}">
+            <button type="button" data-run="quests">${t("Quests")}</button>
+            <button type="button" data-run="trophies">${t("Trophies")}</button>
+        </div><div id="now"></div></section><div class="side"><figure><div class="screen"><div id="shot" class="shot"></div>
+        <span class="stale-note">${t("Preview unavailable")}</span>
+        <button id="zoom" aria-label="${t("Expand preview")}" title="${t("Expand preview")}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></div><figcaption>${t("Game screen")}<span>${t(store.settings.general.device_serial ? "Android device" : "Emulator")}</span></figcaption></figure><div id="pass"></div></div></div><section id="list" class="section"></section>`;
+    const zoom = $("#zoom", root);
+    const preview = $("figure", root);
+    let resize;
+    zoom.onclick = () => {
+        const from = preview.getBoundingClientRect();
+        resize?.cancel();
+        const expanded = $(".flight", root).classList.toggle("expanded");
+        zoom.setAttribute("aria-pressed", expanded);
+        zoom.title = t(expanded ? "Shrink preview" : "Expand preview");
+        zoom.setAttribute("aria-label", zoom.title);
+        zoom.scrollIntoView({ block: "nearest" });
+        if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+            const to = preview.getBoundingClientRect();
+            resize = preview.animate([
+                { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+                { transform: "none" },
+            ], { duration: 350, easing: "cubic-bezier(.22,1,.36,1)" });
+        }
+    };
+    root.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && $(".expanded", root)) zoom.click();
+    });
     root.addEventListener("click", async (event) => {
         const button = event.target.closest("[data-run]");
         if (!button) return;
@@ -226,17 +256,40 @@ export function show(element, store) {
 }
 
 export function update(store) {
-    setHTML($("#now", root), now(store));
     const doQuests = store.settings.bot.do_quests;
+    const choice = $(".choice", root);
+    const mode = doQuests ? "quests" : "trophies";
+    const switched = choice.dataset.mode && choice.dataset.mode !== mode;
+    if (choice.dataset.mode !== mode) {
+        choice.dataset.mode = mode;
+        for (const button of choice.children) button.setAttribute("aria-pressed", button.dataset.run === mode);
+    }
+    setHTML($("#now", root), now(store));
     setHTML($("#pass", root), doQuests ? pass(store.quests) : "");
     setHTML($("#list", root), doQuests ? questList(store) : goalList(store));
-    const clock = $("#clock span", root);
+    if (switched && matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+        for (const area of root.querySelectorAll("#now, #pass, #list")) {
+            area.getAnimations().forEach(animation => animation.cancel());
+            area.animate([
+                { opacity: 0, transform: `translateX(${doQuests ? -14 : 14}px)` },
+                { opacity: 1, transform: "none" },
+            ], { duration: 310, delay: area.id === "list" ? 55 : 0, fill: "backwards", easing: "cubic-bezier(.22,1,.36,1)" });
+        }
+    }
+    const clock = $("#clock strong", root);
     if (clock && store.runtime.session_started_at) clock.textContent = duration(store.runtime.session_started_at);
     const box = $("#shot", root);
+    if (!store.runtime.is_running && shotUrl) {
+        URL.revokeObjectURL(shotUrl);
+        shotUrl = null;
+        box.classList.remove("stale");
+    }
     if (!store.runtime.is_running || !box.firstChild) setHTML(box, `<p>${t(store.runtime.is_running ? "Waiting for the first image of the game." : "The game screen appears here while the bot is running.")}</p>`);
     else box.lastHTML = null;
 }
 
 export function leave() {
     clearTimeout(shotTimer);
+    if (shotUrl) URL.revokeObjectURL(shotUrl);
+    shotUrl = null;
 }

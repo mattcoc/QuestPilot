@@ -241,7 +241,24 @@ CHOICES = {"avoid": "use {} less", "best_damage": "{} for damage", "best_defeat"
 def coach_buttons(report):
     """[(text, suggestion, whether to apply it)] for the suggestions the user can accept or undo from a chat."""
     return [(f"{'Undo' if item['applied'] else 'Apply'}: {CHOICES[item['kind']].format(item['brawler'].title())}", item["id"], not item["applied"])
-            for item in report["suggestions"] if item["applicable"]][:10]
+            for item in report["suggestions"] if item["applicable"]]
+
+
+def coach_page(report, page=0, focus=None):
+    items = report["suggestions"]
+    size = 10
+    last = max(0, (len(items) - 1) // size)
+    page = next((i // size for i, item in enumerate(items) if item["id"] == focus), min(last, max(0, page)))
+    current = {**report, "suggestions": items[page * size:(page + 1) * size]}
+    message = coach_message(current)
+    buttons = coach_buttons(current)
+    if last:
+        message.title = f"{count(len(items), 'suggestion')} from the coach · {page + 1}/{last + 1}"
+    if page:
+        buttons.append(("‹ Previous", page - 1, None))
+    if page < last:
+        buttons.append(("Next ›", page + 1, None))
+    return message, buttons
 
 
 def brawlers_message(queue, wanted=True):

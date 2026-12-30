@@ -164,6 +164,114 @@ def set_windows_app_id(app_id: str = WINDOWS_APP_ID) -> bool:
         return False
 
 
+def extend_titlebar(window, hwnd):
+    from ctypes import wintypes
+
+    controls = ctypes.WinDLL("comctl32")
+    signature = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    subclass = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, *signature, ctypes.c_size_t, ctypes.c_size_t)
+    controls.DefSubclassProc.argtypes = signature
+    controls.DefSubclassProc.restype = ctypes.c_ssize_t
+    controls.SetWindowSubclass.argtypes = (wintypes.HWND, subclass, ctypes.c_size_t, ctypes.c_size_t)
+    controls.RemoveWindowSubclass.argtypes = (wintypes.HWND, subclass, ctypes.c_size_t)
+    WM_NCCALCSIZE, WM_NCDESTROY = 0x0083, 0x0082
+
+    @subclass
+    def frame(handle, message, wp, lp, ident, data):
+        if message == WM_NCDESTROY:
+            controls.RemoveWindowSubclass(handle, frame, ident)
+        if message == WM_NCCALCSIZE and lp and not ctypes.windll.user32.IsZoomed(ctypes.c_void_p(handle)):
+            rect = wintypes.RECT.from_address(lp)
+            top = rect.top
+            controls.DefSubclassProc(handle, message, wp, lp)
+            rect.top = top + 1
+            return 0
+        return controls.DefSubclassProc(handle, message, wp, lp)
+
+    if controls.SetWindowSubclass(hwnd, frame, 1, 0):
+        window._frame_callback = frame
+
+
+def install_titlebar(window, local_url):
+    def update_bounds(form, *_):
+        from System.Drawing import Rectangle
+        from System.Windows.Forms import Screen
+
+        if form.WindowState.ToString() == "Minimized":
+            return
+        screen = Screen.FromControl(form)
+        work = screen.WorkingArea
+        border = (form.Width - form.ClientSize.Width) // 2
+        bounds = Rectangle(work.X - screen.Bounds.X - border, work.Y - screen.Bounds.Y - border,
+                           work.Width + 2 * border, work.Height + 2 * border)
+        if form.MaximizedBounds != bounds:
+            form.MaximizedBounds = bounds
+
+    def window_control(action, grab=None):
+        if window.get_current_url().split("#", 1)[0].rstrip("/") != local_url.rstrip("/"):
+            return None
+
+        from System import Action
+
+        if action == "close":
+            threading.Timer(0.15, window.destroy).start()
+            return None
+
+        form = window.native
+        user32 = ctypes.windll.user32
+        result = None
+
+        def control():
+            nonlocal result
+            hwnd = ctypes.c_void_p(form.Handle.ToInt64())
+            if action == "init":
+                GWL_STYLE, WS_DLGFRAME = -16, 0x00400000
+                style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+                if style & WS_DLGFRAME:
+                    if not user32.SetWindowLongW(hwnd, GWL_STYLE, style & ~WS_DLGFRAME):
+                        return
+                    extend_titlebar(window, hwnd)
+                    user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0027)
+                    update_bounds(form)
+                    form.Move += update_bounds
+            elif action in ("drag", "resize-top"):
+                from System.Windows.Forms import Cursor, Screen
+
+                if not user32.GetAsyncKeyState(1) & 0x8000:
+                    return
+                point = Cursor.Position
+                if action == "drag":
+                    fraction = min(1, max(0, float(grab)))
+                    if user32.IsZoomed(hwnd):
+                        user32.ShowWindow(hwnd, 9)
+                    user32.SetWindowPos(hwnd, None, point.X - round(form.Width * fraction),
+                                        point.Y - round(16 * form.DeviceDpi / 96), 0, 0, 0x0015)
+                user32.ReleaseCapture()
+                position = (point.X & 0xffff) | ((point.Y & 0xffff) << 16)
+                user32.SendMessageW(hwnd, 0x00A1, 12 if action == "resize-top" else 2, position)
+                if action == "drag" and not user32.IsZoomed(hwnd):
+                    end = Cursor.Position
+                    screen = Screen.FromPoint(end)
+                    work = screen.WorkingArea
+                    left = end.X <= screen.Bounds.Left + 1
+                    right = end.X >= screen.Bounds.Right - 2
+                    border = (form.Width - form.ClientSize.Width) // 2
+                    if (left and form.Left < work.Left - border) or (right and form.Right > work.Right + border):
+                        x = work.Left if left else work.Left + work.Width // 2
+                        user32.SetWindowPos(hwnd, None, x - border, work.Top - 1, work.Width // 2 + 2 * border,
+                                            work.Height + border + 1, 0x0014)
+            elif action == "toggle":
+                user32.ShowWindow(hwnd, 9 if user32.IsZoomed(hwnd) else 3)
+            elif action == "minimize":
+                user32.ShowWindow(hwnd, 6)
+            result = bool(user32.IsZoomed(hwnd))
+
+        form.Invoke(Action(control))
+        return result
+
+    window.expose(window_control)
+
+
 def run_webview(
     app: Any,
     local_url: str,
@@ -196,6 +304,8 @@ def run_webview(
         )
         if on_close is not None:
             window.events.closed += lambda *_args: on_close()
+        if IS_WINDOWS:
+            install_titlebar(window, local_url)
         print("QuestPilot is running in a pywebview desktop window.")
         icon = str(APP_ICON_PATH) if APP_ICON_PATH.is_file() else None
         webview_module.start(icon=icon)

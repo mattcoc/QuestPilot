@@ -1,0 +1,83 @@
+.desktop { --caption: 34px; scroll-padding-top: var(--caption); }
+.desktop body { padding-top: var(--caption); }
+.desktop .masthead { top: var(--caption); }
+.desktop .masthead .brand { display: none; }
+.desktop .subnav { top: calc(var(--caption) + 18px); }
+#titlebar {
+    position: fixed; inset: 0 0 auto; z-index: 20; height: var(--caption);
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--shell); color: var(--ink); font-size: 13px;
+    user-select: none; touch-action: none;
+}
+#titlebar span { display: flex; align-items: center; gap: 9px; margin-inline: 13px; pointer-events: none; }
+#titlebar:not(.maximized)::before {
+    content: ""; position: fixed; inset: 0 0 auto; height: 4px; cursor: ns-resize; z-index: 1;
+}
+.caption-buttons { display: flex; height: 100%; align-items: center; app-region: no-drag; -webkit-app-region: no-drag; }
+.caption-buttons button {
+    display: grid; place-items: center; padding: 0; width: 46px; height: 100%;
+    background: transparent; color: inherit; border: 0; outline-offset: -3px;
+}
+.caption-buttons svg { width: 12px; height: 12px; fill: none; stroke: currentColor; pointer-events: none; }
+.maximized [data-window=toggle] path { d: path("M1.5 3.5h7v7h-7z M3.5 3.5v-2h7v7h-2"); }
+.caption-buttons button:hover { background: light-dark(#0001, #fff2); }
+.caption-buttons [data-window=close]:hover { color: white; background: #c42b1c; }
+.caption-buttons button:active { filter: brightness(.8); }
+@media (prefers-reduced-motion: no-preference) {
+    .caption-buttons button { transition: background-color 120ms, color 120ms; }
+}
+[data-style=win10] #titlebar { background: var(--bg); }
+[data-style=win7] #titlebar {
+    background: linear-gradient(110deg, #ffffff60, transparent 40%), linear-gradient(#acd5f6, #dcedfc 55%, #a5caea);
+    color: #0c2641; border-bottom: 1px solid #7691ad; text-shadow: 0 0 4px white;
+}
+[data-style=win7] .caption-buttons { align-self: flex-start; height: 24px; margin-right: 7px; }
+[data-style=win7] .caption-buttons button {
+    width: 32px; border: 1px solid #476484; border-top: 0; box-shadow: inset 0 0 0 1px #fff6;
+    background: linear-gradient(#ffffff90, #ffffff44 48%, #5288bd88 52%, #8ab8df);
+}
+[data-style=win7] .caption-buttons button:first-child { border-radius: 0 0 0 5px; }
+[data-style=win7] .caption-buttons [data-window=close] {
+    width: 48px; color: white; background: linear-gradient(#f6aa92, #dc7d6a 48%, #b02d19 52%, #d54b29);
+    border-radius: 0 0 5px 0; stroke-width: 1.6;
+}
+[data-style=win7] .caption-buttons button:hover { filter: brightness(1.2); box-shadow: 0 0 9px #46bfff; }
+[data-style=win7] .caption-buttons [data-window=close]:hover { box-shadow: 0 0 9px #ff5733; }
+[data-style=xp] #titlebar {
+    background: linear-gradient(#539afa, #0864ed 14%, #0055e5 70%, #0645be);
+    color: white; font: bold 14px "Trebuchet MS", var(--text); text-shadow: 1px 1px #063780;
+}
+[data-style=xp] .caption-buttons { gap: 3px; margin-right: 5px; }
+[data-style=xp] .caption-buttons button {
+    width: 24px; height: 24px; border: 1px solid white; border-radius: 4px;
+    background: linear-gradient(135deg,#a4c6ff,#437df5 46%,#1347c6); stroke-width: 2;
+}
+[data-style=xp] .caption-buttons [data-window=close] { background: linear-gradient(135deg,#ffad8b,#e74a27 46%,#b32909); }
+[data-style=xp] .caption-buttons button:hover { filter: brightness(1.22); }
+[data-style=win98] #titlebar {
+    background: linear-gradient(90deg,navy,#1084d0); color: white; border: 2px solid silver; font-weight: bold;
+}
+[data-style=win98] .caption-buttons { margin-right: 3px; }
+[data-style=win98] .caption-buttons button {
+    width: 22px; height: 21px; background: silver; color: black; border: 2px outset #eee; stroke-width: 2;
+}
+[data-style=win98] .caption-buttons button:active { border-style: inset; }
+[data-style=win98] [data-window=close] { margin-left: 3px; }
+:is([data-style=mac],[data-style=linux]) #titlebar {
+    justify-content: center; font-weight: 600; border-bottom: 1px solid var(--line);
+}
+:is([data-style=mac],[data-style=linux]) #titlebar img { display: none; }
+[data-style=mac] .caption-buttons { position: absolute; left: 14px; gap: 8px; }
+[data-style=mac] .caption-buttons button {
+    width: 13px; height: 13px; border-radius: 50%; color: #291d17; box-shadow: inset 0 0 0 1px #0002;
+    outline-offset: 2px;
+}
+[data-style=mac] [data-window=close] { order: -1; background: #ff5f57; }
+[data-style=mac] [data-window=minimize] { background: #febc2e; }
+[data-style=mac] [data-window=toggle] { background: #28c840; }
+[data-style=mac] .caption-buttons svg { width: 8px; height: 8px; stroke-width: 1.7; opacity: 0; }
+[data-style=mac] .caption-buttons:is(:hover,:focus-within) svg { opacity: 1; }
+[data-style=linux].desktop { --caption: 42px; }
+[data-style=linux] .caption-buttons { position: absolute; right: 10px; gap: 8px; }
+[data-style=linux] .caption-buttons button { width: 26px; height: 26px; border-radius: 50%; background: var(--active); stroke-width: 1.5; }
+[data-style=linux] .caption-buttons button:hover { background: var(--track); color: var(--ink); }

@@ -20,7 +20,7 @@ const percent = (value) => `${Math.round(value * 100)}%`;
 
 function suggestion(item) {
     const text = t(item.text, { name: title(item.brawler), rate: number(item.rate), others: number(item.others) });
-    const button = item.applicable ? `<button class="btn small" data-apply="${esc(item.id)}" data-on="${item.applied ? "" : "1"}">${t(item.applied ? "Undo" : "Apply")}</button>` : "";
+    const button = item.applied || item.applicable ? `<button class="btn small" data-apply="${esc(item.id)}" data-on="${item.applied ? "" : "1"}">${t(item.applied ? "Undo" : "Apply")}</button>` : "";
     return `<li class="advice">${portrait(item.brawler)}<div><p>${text}</p>
         <p class="muted">${t(item.applied ? "Applied: the bot takes it into account when it chooses the brawler." : item.sure ? "The matches played are enough to be fairly sure." : "First sign: more matches are needed to be sure.")}</p></div>${button}</li>`;
 }
@@ -46,8 +46,18 @@ function table(rows) {
 function body() {
     if (!data) return "";
     const section = (heading, html, note = "") => `<section class="section"><div class="section-head"><h2>${t(heading)}</h2>${note ? `<p class="muted">${note}</p>` : ""}</div>${html}</section>`;
-    const parts = [section("Suggestions", data.suggestions.length ? `<ul>${data.suggestions.map(suggestion).join("")}</ul>`
-        : `<p class="empty">${t("None yet. The coach compares your brawlers and needs about ten matches with each.")}</p>`)];
+    const parts = [];
+    const active = data.suggestions.filter(item => item.applied);
+    const pending = data.suggestions.filter(item => !item.applied && item.applicable);
+    const observations = data.suggestions.filter(item => !item.applied && !item.applicable);
+    const list = items => `<ul>${items.map(suggestion).join("")}</ul>`;
+    if (active.length) parts.push(section(t("Applied suggestions ({n})", { n: active.length }), list(active)));
+    if (pending.length) parts.push(section("Suggestions", list(pending)));
+    if (!data.suggestions.length) parts.push(section("Suggestions", `<p class="empty">${t("None yet. The coach compares your brawlers and needs about ten matches with each.")}</p>`));
+    if (observations.length) parts.push(`<details class="section observations">
+        <summary>${t("Observations ({n})", { n: observations.length })}</summary>
+        <p class="muted">${t("These statistics do not change how the bot plays. There is nothing to undo.")}</p>
+        ${list(observations)}</details>`);
     if (data.enabled) {
         parts.push(section("Being tried", data.trials.length ? `<ul>${data.trials.map(trial).join("")}</ul>`
             : `<p class="empty">${t("The first change is tried from the next match.")}</p>`,
@@ -69,7 +79,10 @@ async function load() {
     const fresh = await get("/api/coach").catch(() => null);
     if (mine !== root || !root?.isConnected) return;
     if (fresh) data = fresh.report;
+    const expanded = $(".observations", root)?.open;
     setHTML(root, body());
+    const observations = $(".observations", root);
+    if (expanded && observations) observations.open = true;
     timer = setTimeout(load, 10000);
 }
 
