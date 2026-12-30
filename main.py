@@ -169,7 +169,10 @@ from questpilot.match.time_management import TimeManagement
 from questpilot.utils import load_toml_as_dict, current_wall_model_is_latest, api_base_url, load_pyla_script, save_brawler_data, \
     clean_queue, DISCORD_LINK, normalize_brawler_filename
 from questpilot.utils import get_brawler_list, update_missing_brawlers_info, check_version, notify_user, update_wall_model_classes, get_latest_wall_model_file, cprint
+from questpilot.utils import save_screen
 from questpilot.device.window_controller import WindowController
+
+BLIND_PRESS_SECONDS = 15
 
 
 def apply_play_order(queue_data):
@@ -531,7 +534,14 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                 self.reconnect_or_restart()
             elif not is_brawl_stars:
                 print(f"Brawl stars has crashed, {opened_app} is the app opened ! Restarting...")
-                self.window_controller.open_brawl_stars()
+                pressed_at, screen = self.Play.blind_press
+                if time.time() - pressed_at < BLIND_PRESS_SECONDS:
+                    # The press meant for an unknown screen opened a link: leave that screen instead of pressing again.
+                    save_screen("opened_another_app", screen)
+                    self.Play.blind_press = (0, None)
+                    self.restart_brawl_stars()
+                else:
+                    self.window_controller.open_brawl_stars()
                 time.sleep(3)
                 self.time_since_checked_if_brawl_stars_crashed = time.time()
             elif self.dead_checks >= 2:

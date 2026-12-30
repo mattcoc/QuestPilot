@@ -12,6 +12,7 @@ from questpilot.goals import online_stats
 from questpilot.goals.game_modes import MODES, NOT_PLAYED, ModePicker, find_mode, letters, mode_name
 from questpilot.chat.messages import newly_done
 from questpilot.goals.objectives import fit, focus_of, load_record, pick_focus
+from questpilot.match.state_finder import get_state
 from questpilot.utils import config_bool, load_brawlers_info, load_toml_as_dict, normalize_brawler_filename, resolve_project_path
 
 REF_WIDTH, REF_HEIGHT = 1600, 900
@@ -324,6 +325,11 @@ class QuestManager:
         x, y = load_toml_as_dict("cfg/buttons_config.toml")[name]
         self.wc.click(x, y, already_include_ratio=False)
 
+    def go_home(self):
+        """From a menu to the lobby, where the same spot opens the side menu instead."""
+        if get_state(self.wc.screenshot()) != "lobby":
+            self.click("quests_home")
+
     def read_lobby(self):
         tokens = self.read()
         self.lobby_mode, self.lobby_size = lobby_mode(tokens)
@@ -379,7 +385,7 @@ class QuestManager:
             self.wc.swipe(1300 * wr, 720 * hr, 500 * wr, 720 * hr, duration=0.9)
             if sleep(1):
                 return None
-        self.click("quests_home")
+        self.go_home()
         if sleep(2):
             return None
         self.failed = False

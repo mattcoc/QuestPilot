@@ -13,7 +13,7 @@ from questpilot.goals.quests import QuestManager, changes_mode, lobby_mode, lobb
 from questpilot.match.result_reader import read_place
 from questpilot.match.state_finder import get_state, is_underdog
 from questpilot.match.trophy_observer import TrophyObserver, MatchResult
-from questpilot.utils import sleep_ui, find_template_center, load_toml_as_dict, normalize_brawler_filename, notify_user, save_brawler_data
+from questpilot.utils import sleep_ui, find_template_center, load_toml_as_dict, normalize_brawler_filename, notify_user, save_brawler_data, save_screen
 
 # Brawlidays presents (Daily Wins): swiped open, see StageManager.handle_daily_wins. Coordinates in 1920x1080.
 SUMMARY_ARROWS = (360, 437), (534, 437)
@@ -99,6 +99,8 @@ class StageManager:
             'trophy_reward': lambda: self.window_controller.press("proceed"),
             'prestige_milestone': lambda: self.window_controller.press("continue_or_equip"),
             'highlight': self.skip_highlight,
+            'team_invite': lambda: self.window_controller.press("reject_team_invite"),
+            'supercell_id': lambda: self.window_controller.press("close_supercell_id"),
             'end_draw': self.end_game,
             'end_victory': self.end_game,
             'end_defeat': self.end_game,
@@ -251,7 +253,7 @@ class StageManager:
             self.quests.failed = True
             if result != "failed":
                 return True
-            self.quests.click("quests_home")
+            self.quests.go_home()
             if self._sleep_interruptible(2) or brawler == reserve:
                 return True
             self.quests.excluded.add(brawler)
@@ -292,7 +294,7 @@ class StageManager:
                 if self._should_stop() or self._should_pause():
                     return False
                 self.brawlers_pick_data.append(self.brawlers_pick_data.pop(0))
-                self.quests.click("quests_home")
+                self.quests.go_home()
                 tried += 1
                 if self._sleep_interruptible(60 if tried >= len(self.brawlers_pick_data) else 2) or tried >= len(self.brawlers_pick_data):
                     return False
@@ -690,10 +692,11 @@ class StageManager:
         quest_cards = []
         first_page = False
         presses = 0
+        timeout = 14 if self.window_controller.real_device else 35
         if current_state in ("end_victory", "end_defeat", "end_draw"):
             self.read_player_card(screenshot)
             first_page = self.coach.card is not None
-        while current_state.startswith("end") and time.time() - end_screen_time < 35:
+        while current_state.startswith("end") and time.time() - end_screen_time < timeout:
 
             if time.time() - self.time_since_last_stat_change > 25 and parsed_result is None :
                 raw_found_result = '_'.join(current_state.split("_")[1:])
@@ -762,14 +765,17 @@ class StageManager:
                     interrupted = True
                     break
 
+            if current_state == "loading":
+                return
             if interrupted:
                 print("Play-again wait interrupted by stop or pause; skipping game restart.")
                 return
             print("Match did not start within 25s, restarting the game.")
             self.window_controller.restart_brawl_stars()
             sleep_ui(2)
-        elif time.time() - end_screen_time > 35:
+        elif current_state.startswith("end") and time.time() - end_screen_time > timeout:
             print("End screen timeout reached, restarting the game.")
+            save_screen("results_stuck", screenshot)
             self.window_controller.restart_brawl_stars()
         print("Game has ended", current_state)
 

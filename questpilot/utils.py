@@ -107,6 +107,16 @@ def write_text_atomic(path, text):
         temporary.unlink(missing_ok=True)
 
 
+def save_screen(name, frame):
+    """Keep the screen of a problem in debug_frames, to look at later."""
+    try:
+        folder = PROJECT_ROOT / "debug_frames"
+        folder.mkdir(exist_ok=True)
+        Image.fromarray(frame).save(folder / f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.jpg")
+    except Exception as e:
+        print(f"Screen not saved ({type(e).__name__}).")
+
+
 def save_dict_as_toml(data, file_path):
     full_path = PROJECT_ROOT / str(file_path).lstrip('/\\')
     text = toml.dumps(data)

@@ -263,7 +263,7 @@ class ModePicker:
         print(f"Game modes: this one is not played, going back to {self.home}.")
         picked = self.select(wanted, sleep, self.size())
         if not picked:
-            self.quests.click("quests_home")
+            self.quests.go_home()
         sleep(2)
         return picked
 
@@ -340,7 +340,7 @@ class ModePicker:
             picked = self.select(wanted, sleep, size if wanted[0] == "SHOWDOWN" else None)
             self.read_all = False
             if not picked:
-                self.quests.click("quests_home")
+                self.quests.go_home()
             for _ in range(4):
                 if sleep(2):
                     return None

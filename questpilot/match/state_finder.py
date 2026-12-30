@@ -24,7 +24,7 @@ region_data = load_toml_as_dict("./cfg/lobby_config.toml")['template_matching']
 match_result_crop_region = region_data['match_result']
 
 
-def is_template_in_region(image, template_path, region, threshold=None, channel=None):
+def is_template_in_region(image, template_path, region, threshold=None, channel=None, scale=1):
     if threshold is None:
         threshold = load_toml_as_dict("cfg/bot_config.toml").get("state_detection_confidence", 0.75)
     current_height, current_width = image.shape[:2]
@@ -34,7 +34,7 @@ def is_template_in_region(image, template_path, region, threshold=None, channel=
     new_x, new_y = int(orig_x * width_ratio), int(orig_y * height_ratio)
     new_width, new_height = int(orig_width * width_ratio), int(orig_height * height_ratio)
     cropped_image = image[new_y:new_y + new_height, new_x:new_x + new_width]
-    loaded_template = load_template(template_path, current_width, current_height)
+    loaded_template = load_template(template_path, round(current_width * scale), round(current_height * scale))
     if loaded_template is None or cropped_image.size == 0:
         return False
     if channel is not None:
@@ -120,20 +120,23 @@ def get_in_game_state(image, playing=False):
         last_debug_print_time = current_time
 
     try:
+        # It covers any other screen, the results too, and nothing under it can be pressed.
+        if is_in_team_invite(image): return "team_invite"
         if should_print_debug_info: print("Checking for match result...")
         game_result = is_in_end_of_a_match(image)
         if game_result: return f"end_{game_result}"
         # The replay before the results shows the player too: it looks like a match that never ends.
         if is_in_highlight(image): return "highlight"
-        if playing: return "match"
         if should_print_debug_info: print("Checking for loading screen...")
         if is_in_loading_screen(image): return "loading"
+        if playing: return "match"
         if should_print_debug_info: print("Checking for lobby...")
         if is_in_lobby(image): return "lobby"
         # After the lobby: its close button covers the lobby menu icon, so an open friend menu is never the lobby,
         # and a lobby that also shows the friends icon is still the lobby.
         if should_print_debug_info: print("Checking for friend menu...")
         if is_in_friend_menu(image): return "friend_menu"
+        if is_in_supercell_id(image): return "supercell_id"
         if should_print_debug_info: print("Checking for match making...")
         if is_in_match_making(image): return "match_making"
         if should_print_debug_info: print("Checking for brawler selection...")
@@ -196,6 +199,14 @@ def is_in_end_of_a_match(image):
 
 def is_in_highlight(image):
     return is_template_in_region(image, states_path + "game_highlight.png", region_data["game_highlight"], channel=GREEN)
+
+
+def is_in_team_invite(image):
+    return is_template_in_region(image, states_path + "team_invite.png", region_data["team_invite"])
+
+
+def is_in_supercell_id(image):
+    return is_template_in_region(image, states_path + "supercell_id.png", region_data["supercell_id"])
 
 
 def is_in_trophy_reward(image):
@@ -308,8 +319,9 @@ def is_in_daily_wins(image):
 
 
 def is_in_loading_screen(image):
-    """Brawl Stars' loading screen (app start): its logo. Taps sent while it shows can reach the lobby behind it."""
-    return is_template_in_region(image, states_path + "loading_logo.png", region_data['loading_logo'])
+    logo = states_path + "loading_logo.png"
+    return (is_template_in_region(image, logo, (20, 45, 340, 155), threshold=0.72, scale=0.296)
+            or is_template_in_region(image, logo, region_data['loading_logo']))
 
 
 def is_in_friend_menu(image):

@@ -135,6 +135,7 @@ class Play(EmotesMixin):
             "enemy": time.time(),
         }
         self.time_since_last_proceeding = time.time()
+        self.blind_press = (0, None)    # when Proceed was last pressed without seeing the player, and on which screen
 
         self.last_movement = ''
         self.last_movement_change_time = time.time()
@@ -1433,8 +1434,9 @@ class Play(EmotesMixin):
                     state = current_state
                     self.time_since_last_proceeding = current_time
                 else:
-                    print("haven't detected the player in a while proceeding")
-                    self.window_controller.press("proceed")
+                    if self.window_controller.press("proceed"):
+                        print("haven't detected the player in a while proceeding")
+                        self.blind_press = (time.time(), frame)
                     self.time_since_last_proceeding = time.time()
             self.publish_debug_view(frame, data, state)
             return

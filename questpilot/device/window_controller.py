@@ -1,6 +1,7 @@
 import atexit
 import math
 import random
+import re
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
@@ -9,6 +10,7 @@ import cv2
 from questpilot.device import emulator_control, scrcpy, screen_size
 from adbutils import adb, AdbDevice
 from questpilot.device.debug_view import DebugViewPublisher
+from questpilot.match.state_finder import is_in_loading_screen
 from questpilot.utils import config_bool, load_toml_as_dict, save_dict_as_toml, invalidate_toml_cache
 
 brawl_stars_width, brawl_stars_height = 1920, 1080
@@ -380,6 +382,8 @@ class WindowController:
             return action()
 
     def open_brawl_stars(self):
+        if self.real_device:
+            self.close_floating_windows()
         self.with_reconnect(lambda: self.device.app_start(self.BRAWL_STARS_PACKAGE))
 
     def restart_brawl_stars(self):
@@ -397,6 +401,15 @@ class WindowController:
             self.device.shell("cmd statusbar collapse", timeout=5)
         except Exception as e:
             print(f"Notification panel not closed ({type(e).__name__}).")
+
+    def close_floating_windows(self):
+        """Close the apps in a small window over the game: opening the game or going Home leaves them there."""
+        try:
+            tasks = re.findall(r"\* Task\{\S+ #(\d+) ([^}]*mode=freeform)", self.device.shell("dumpsys activity activities", timeout=10))
+            for task in {number for number, about in tasks if self.BRAWL_STARS_PACKAGE.strip() not in about}:
+                self.device.shell(f"am stack remove {task}", timeout=5)
+        except Exception as e:
+            print(f"Floating windows not closed ({type(e).__name__}).")
 
     def is_game_running(self):
         """False when the game's process is gone: its start screen can stay in front without it."""
@@ -580,16 +593,25 @@ class WindowController:
         x, y = press_coords_dict[key]
         return x * self.width_ratio, y * self.height_ratio
 
+    def can_proceed(self):
+        frame, _ = self.get_latest_frame()
+        return frame is not None and not is_in_loading_screen(frame)
+
     def press(self, key, delay=0.02, touch_up=True, touch_down=True):
         if key not in press_coords_dict:
             return
+        if key == "proceed" and touch_down and not self.can_proceed():
+            return False
         x, y = press_coords_dict[key]
         target_x = x * self.width_ratio
         target_y = y * self.height_ratio
         self.click(target_x, target_y, delay, touch_up=touch_up, touch_down=touch_down)
+        return True
 
     def press_through_android(self, key):
         """A longer tap sent with Android's own command, for when the game ignores press()."""
+        if key == "proceed" and not self.can_proceed():
+            return
         x, y = (int(value) for value in self.press_position(key))
         try:
             self.device.shell(f"input swipe {x} {y} {x} {y} 120", timeout=5)
