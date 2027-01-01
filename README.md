@@ -46,11 +46,11 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 
 **Coach**
 - Reads your takedowns, deaths, damage and healing after each match and suggests which brawlers to use more or less. You decide whether to apply it.
-- Tries small changes to the play style, one at a time and in half of the matches, and keeps one only if it does clearly better after 30 matches each way.
+- Tries small changes to the play style, one at a time and in half of the matches, and keeps one only if it does clearly better after 30 matches each way, or 60 when it looks promising.
 - Never edits code. Turning it off restores the original play style.
 
 **Schedule**
-- Plays by itself at the hours and days you choose, or in turns of play and rest. The match in progress is finished before a break.
+- Plays by itself at the hours and days you choose, or in turns of play and rest. A daily pause, from one time to another, works with any of them. The match in progress is finished before a break.
 - During a break it waits in the lobby, closes Brawl Stars or closes MuMuPlayer, and opens it again for the next turn. The PC does not go to sleep meanwhile.
 
 **Remote control**
@@ -60,6 +60,8 @@ It sees the game the way you do, through the screen of an Android emulator, and 
 **Recovery**
 - Restarts Brawl Stars when it closes, freezes or stays on a reward that does not open, and closes the Android notification panel if it covers the game.
 - Restarts MuMuPlayer when it stops answering and connecting again is not enough.
+- Restarts Brawl Stars when it stays on the loading screen for two and a half minutes, and MuMuPlayer if it happens again.
+- Restarts Brawl Stars when a screen it does not know stays for a minute and a half.
 - Reads the screen again before every touch while it opens presents, and gets through the Mega Quests screen.
 
 ## What it does not do
@@ -81,6 +83,8 @@ It skips quests for Duels, for Ranked, for teams or friends, and those that need
 
 The first start downloads the ball detection model from [its author's repository](https://github.com/AngelFireLA/BrawlStarsBotMaking). It also asks if it may read the processor, graphics card and memory of the PC: if you agree, it tests them for a few seconds and sets where the vision runs, the threads and how often it looks for walls. You can undo it at once, or repeat it from **Settings > Emulator**.
 
+It also shows the **Quick start**: the first steps and where everything is. It appears on the first start and again after an update that changes it, and the **Quick start** button at the top of the window opens it any time.
+
 ### Updates
 
 QuestPilot looks for a new release on GitHub when it starts and every six hours, and shows it at the top of the window. To look right away, press **Look for updates** in **Settings > Interface**. Nothing is installed until you press **Update**: it then downloads the release, checks it and opens again. Your settings, brawler list, history and results stay. If you edited a play style that came with QuestPilot, your version is kept next to the new one with "(yours)" in its name.
@@ -101,6 +105,68 @@ python main.py
 ```
 
 On NVIDIA, the setup can also use CUDA. To update, run `git pull`. `tools/build.py` builds the Windows program. After the setup, `QuestPilot.vbs` opens it without a console.
+
+### Linux preview from source
+
+The browser interface and CPU inference use Python 3.11 on Linux. From the project directory:
+
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install --no-deps rapidocr-onnxruntime==1.4.4
+.venv/bin/python main.py --headless
+```
+
+Open the loopback address printed in the terminal. The Windows setup script and MuMuPlayer integration are specific to Windows. Android capture and touch on Linux still need an end-to-end device test.
+
+### Linux (experimental beta)
+
+The Linux beta is a zip with the source and three scripts. Expect rough edges and report them on the [QuestPilot Discord](https://discord.gg/9R7T4YqW3D).
+
+> [!CAUTION]
+> Bots break the Supercell terms of service. Any account you use can be suspended or banned, so do not use one you care about.
+
+**What was tested**: Ubuntu 26.04 inside Windows (WSL2) with an RTX 3070 Ti, in one match on MuMuPlayer (about 46 fps) and one on an Android tablet (about 51 fps). Both were reached through the adb of Windows, with an earlier version than this one.
+
+**What was not tested**: a PC that runs Linux natively, a phone or tablet connected by USB directly to Linux, long sessions, other graphics cards and other distributions.
+
+**What you need**
+- An Android phone or tablet with USB debugging. MuMuPlayer does not exist for Linux.
+- Python 3.11, not a newer one.
+- For good speed, an NVIDIA card with driver 580 or newer (CUDA 13). AMD and Intel cards are not used on Linux: the vision runs on the processor, at about 12 fps on the developer's PC (Core i5-12600KF).
+- A few GB of free space for the CUDA libraries, on NVIDIA.
+
+**Installation**, with the commands for Ubuntu:
+
+1. Install the system packages. The last one holds the udev rules that let you use the phone or tablet without being root.
+
+   ```sh
+   sudo apt update
+   sudo apt install curl unzip libgl1 libglib2.0-0 android-sdk-platform-tools-common
+   ```
+
+2. Install Python 3.11. Recent Ubuntu versions do not include it; [uv](https://docs.astral.sh/uv/) can add it without touching the one of the system. Open a new terminal afterwards.
+
+   ```sh
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ~/.local/bin/uv python install 3.11
+   ```
+
+3. Extract the zip and run the setup. It is the same command on every PC: with an NVIDIA card it installs the CUDA version of ONNX Runtime and tries it, otherwise the one for the processor. Red lines about "dependency conflicts" are harmless: it worked if it says `SETUP COMPLETED!`.
+
+   ```sh
+   bash QuestPilot/install.sh
+   ```
+
+4. Start QuestPilot and open the address it prints, usually <http://127.0.0.1:5185>, in a browser on the same PC. Press `Ctrl+C` in the terminal to close it.
+
+   ```sh
+   bash QuestPilot/start.sh
+   ```
+
+5. Prepare the device as in [On a tablet or phone](#on-a-tablet-or-phone) and choose it in the settings. When you press **Start**, the terminal says `Using GPU (CUDA)` if the card is used.
+
+An `adb` program comes with the setup. If the device is not found, unplug it and connect it again after step 1, check that it is unlocked and that you allowed the PC, and check that your user is in the `plugdev` group (`groups`). To update, run `bash update.sh` from the new zip with your current QuestPilot folder: settings, brawlers and history stay.
 
 ## Usage
 

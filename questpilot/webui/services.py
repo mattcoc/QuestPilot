@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import io
 from questpilot.goals import queue_edits
-from questpilot import playstyle_options, usage_stats
+from questpilot import playstyle_options, quickstart, usage_stats
 from questpilot.farm_schedule import ALL_DAYS, BREAK_ACTIONS, MODES, parse_days, parse_time
 from datetime import date, datetime
 from difflib import get_close_matches
@@ -63,6 +63,7 @@ class WebDataService:
         "play_order": ("play_order", "in_order"),
         "max_fps": ("auto_int", "auto"),
         "interface_mode": ("interface_mode", "desktop"),
+        "language": ("language", ""),
         "used_threads": ("auto_int", "auto"),
         "cpu_or_gpu": ("cpu_or_gpu", "auto"),
         "brawl_stars_package": ("str", "com.supercell.brawlstars"),
@@ -80,6 +81,9 @@ class WebDataService:
         "schedule_play_minutes": ("int", 120),
         "schedule_rest_minutes": ("int", 30),
         "schedule_break": ("schedule_break", "wait"),
+        "schedule_pause": ("bool", False),
+        "schedule_pause_from": ("schedule_time", "00:00"),
+        "schedule_pause_to": ("schedule_time", "08:00"),
     }
 
     DEBUG_FIELDS: dict[str, tuple[str, Any]] = {
@@ -147,6 +151,7 @@ class WebDataService:
         "discord_id": ("str", ""),
         "discord_bot_token": ("str", ""),
         "discord_guild_id": ("str", ""),
+        "discord_client_id": ("str", "1587834116030730282"),
         "telegram_token": ("str", ""),
         "telegram_chat_id": ("str", ""),
         "brawl_stars_key": ("str", ""),
@@ -194,6 +199,10 @@ class WebDataService:
         if value_type == "interface_mode":
             value_str = str(value or "").strip().lower()
             return value_str if value_str in self.INTERFACE_MODE_VALUES else "desktop"
+        if value_type == "language":
+            from questpilot.chat.i18n import LANGUAGES
+            value_str = str(value or "").strip().lower()
+            return value_str if value_str in LANGUAGES else ""
         if value_type == "cpu_or_gpu":
             value_str = str(value or "").strip().lower()
             return value_str if value_str in self.CPU_OR_GPU_VALUES else "auto"
@@ -219,18 +228,18 @@ class WebDataService:
         try:
             parsed = self._deserialize(value_type, value)
         except (TypeError, ValueError, OverflowError):
-            raise ValueError(f"{key}: a number is needed.") from None
+            raise ValueError("A number is needed.") from None
         if isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
             if not math.isfinite(parsed) or parsed < 0:
-                raise ValueError(f"{key}: the number cannot be negative.")
+                raise ValueError("The number cannot be negative.")
             if key.endswith("confidence") and parsed > 1:
-                raise ValueError(f"{key}: the number must be between 0 and 1.")
+                raise ValueError("The number must be between 0 and 1.")
             if key == "emulator_port" and not 1 <= parsed <= 65535:
-                raise ValueError(f"{key}: the port must be between 1 and 65535.")
+                raise ValueError("The port must be between 1 and 65535.")
             if key == "schedule_hours" and not 0 < parsed <= 24:
                 raise ValueError("The hours must be between 0 and 24.")
             if parsed < 1 and (value_type == "auto_int" or key in {"debug_view_fps", "trophies_multiplier", "perceived_tile_size", "schedule_play_minutes", "schedule_rest_minutes"}):
-                raise ValueError(f"{key}: the number must be at least 1.")
+                raise ValueError("The number must be at least 1.")
         return parsed
 
     def _select_fields(self, config: dict[str, Any], schema: dict[str, tuple[str, Any]]) -> dict[str, Any]:
@@ -1047,6 +1056,7 @@ class WebDataService:
             },
             "announcements": self.get_announcements_safe(),
             "privacy_prompt": usage_stats.prompt_state(),
+            "quickstart": quickstart.prompt_state(),
             "auth": auth_payload,
             "runtime": self.runtime_manager.get_status(),
             "links": {

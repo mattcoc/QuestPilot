@@ -4,7 +4,9 @@ import time
 import cv2
 import numpy as np
 import os
+import sys
 
+from questpilot.device.window_controller import SAFE_TAP, SAFE_TAP_SPREAD
 from questpilot.match.emotes import EmotesMixin
 from questpilot.match.hidden_enemies import HiddenEnemies, steer_clear
 from questpilot.match.match_logger import MatchLogger
@@ -135,6 +137,7 @@ class Play(EmotesMixin):
             "enemy": time.time(),
         }
         self.time_since_last_proceeding = time.time()
+        self.safe_tapped = False    # the last blind tap was the one away from Play
         self.blind_press = (0, None)    # when Proceed was last pressed without seeing the player, and on which screen
 
         self.last_movement = ''
@@ -468,7 +471,7 @@ class Play(EmotesMixin):
         length = math.hypot(dx, dy) or 1
         x, y = self.window_controller.press_position("attack")
         reach = 170 * (self.window_controller.scale_factor or 1)
-        self.window_controller.swipe(x, y, x + dx / length * reach, y + dy / length * reach, duration=0.08)
+        self.window_controller.swipe(x, y, x + dx / length * reach, y + dy / length * reach, duration=0.08, aimed=True)
         self.time_since_kick = now
         return True
 
@@ -545,7 +548,7 @@ class Play(EmotesMixin):
         attack_range = self.get_brawler_range(self.current_brawler)[1] or length
         x, y = self.window_controller.press_position("attack")
         reach = 170 * (self.window_controller.scale_factor or 1) * min(1, max(0.35, length / attack_range))
-        self.window_controller.swipe(x, y, x + dx / length * reach, y + dy / length * reach, duration=0.08)
+        self.window_controller.swipe(x, y, x + dx / length * reach, y + dy / length * reach, duration=0.08, aimed=True)
         self.time_since_aim = now
         return True
 
@@ -603,7 +606,7 @@ class Play(EmotesMixin):
             length = math.hypot(dx, dy) or 1
             super_range = self.get_brawler_range(self.current_brawler)[2]
             reach = 170 * (self.window_controller.scale_factor or 1) * min(1, max(0.35, length / super_range))
-            self.window_controller.swipe(x, y, x + dx / length * reach, y + dy / length * reach, duration=0.08)
+            self.window_controller.swipe(x, y, x + dx / length * reach, y + dy / length * reach, duration=0.08, aimed=True)
         self.time_since_super_checked = time.time()
         self.is_super_ready = False
         return True
@@ -1400,7 +1403,9 @@ class Play(EmotesMixin):
                 and current_time - self.time_since_walls_checked > self.walls_treshold):
             tile_data = self.get_tile_data(frame, data.get("player"))
             walls, bushes, water, rope_fence = self.process_tile_data(tile_data)
-            self.time_since_walls_checked = current_time
+            self.time_since_walls_checked = (time.time() if sys.platform == "linux"
+                                             and self.Detect_tile_detector.device == "CPUExecutionProvider"
+                                             else current_time)
             self.last_walls_data = walls
             data['wall'] = walls
             self.last_bushes_data = bushes
@@ -1433,14 +1438,23 @@ class Play(EmotesMixin):
                     main.handle_detected_state(current_state)
                     state = current_state
                     self.time_since_last_proceeding = current_time
+                    self.safe_tapped = False
                 else:
-                    if self.window_controller.press("proceed"):
+                    # Before a pause no match may start: a screen on its way to the lobby gets the safe tap, and
+                    # Proceed is pressed only on one that is still there at the next turn.
+                    self.safe_tapped = (main.should_pause() or main.should_rest()) and not self.safe_tapped
+                    if self.safe_tapped:
+                        if self.window_controller.can_proceed():
+                            print("Unknown screen before a pause, tapping to go on")
+                            self.window_controller.click(*SAFE_TAP, already_include_ratio=False, spread=SAFE_TAP_SPREAD)
+                    elif self.window_controller.press("proceed"):
                         print("haven't detected the player in a while proceeding")
                         self.blind_press = (time.time(), frame)
                     self.time_since_last_proceeding = time.time()
             self.publish_debug_view(frame, data, state)
             return
         self.time_since_last_proceeding = time.time()
+        self.safe_tapped = False
         if current_time - self.time_since_hypercharge_checked > self.hypercharge_treshold:
             self.is_hypercharge_ready = self.check_if_hypercharge_ready(frame)
             self.time_since_hypercharge_checked = current_time

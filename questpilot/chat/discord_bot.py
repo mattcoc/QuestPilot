@@ -9,6 +9,7 @@ from questpilot.chat.bot_profile import set_discord
 from questpilot.chat import commands as remote
 from questpilot.goals.coach import apply_suggestion, report
 from questpilot.chat.messages import COMMANDS, STATES, brawlers_message, coach_page, help_message, mode_label, quests_message, status_message
+from questpilot.chat.i18n import tr
 from questpilot.goals.game_modes import MODES, NOT_PLAYED, mode_name
 from questpilot.goals.quests import load_snapshot, quests_wanted
 from questpilot.utils import load_toml_as_dict
@@ -35,6 +36,7 @@ class DiscordBot:
         intents.guilds = True
         self.client = discord.Client(intents=intents)
         self.tree = app_commands.CommandTree(self.client)
+        self.presence_task = None
         self.register_events()
         self.register_commands()
 
@@ -82,7 +84,7 @@ class DiscordBot:
             return True
 
         await interaction.response.send_message(
-            "Only the owner of this QuestPilot can use its commands.",
+            tr("Only the owner of this QuestPilot can use its commands."),
             ephemeral=True
         )
         return False
@@ -101,24 +103,73 @@ class DiscordBot:
         @self.client.event
         async def on_ready():
             print(f"Discord bot logged in as {self.client.user}")
-            if self.commands_synced:
-                return
+            if not self.commands_synced:
+                configured_guild_id = self.get_configured_guild_id()
+                if configured_guild_id:
+                    guild = discord.Object(id=configured_guild_id)
+                    self.tree.copy_global_to(guild=guild)
+                    await self.tree.sync(guild=guild)
+                    print(f"Discord slash commands synced to guild {configured_guild_id}.")
+                else:
+                    await self.tree.sync()
+                    print("Discord slash commands synced globally.")
+                self.commands_synced = True
+                await set_discord(self.client.user)
+            if self.presence_task is None or self.presence_task.done():
+                self.presence_task = asyncio.create_task(self.watch_presence())
 
-            configured_guild_id = self.get_configured_guild_id()
-            if configured_guild_id:
-                guild = discord.Object(id=configured_guild_id)
-                self.tree.copy_global_to(guild=guild)
-                await self.tree.sync(guild=guild)
-                print(f"Discord slash commands synced to guild {configured_guild_id}.")
-            else:
-                await self.tree.sync()
-                print("Discord slash commands synced globally.")
-            self.commands_synced = True
-            await set_discord(self.client.user)
+    def current_presence(self):
+        """What Discord shows under the bot name: the same state as the interface."""
+        runtime = self.runtime_manager.get_status()
+        state = runtime.get("state") or "idle"
+        queue = self.data_service.get_queue_data()
+        snapshot = load_snapshot() if quests_wanted() else None
+        name = None
+        mode = None
+        started = runtime.get("session_started_at")
+        if snapshot and started and snapshot.get("updated_at", 0) >= started:
+            name = snapshot.get("playing")
+            mode = snapshot.get("mode")
+        elif queue:
+            name = queue[0].get("brawler")
+        playing = f"{str(name).title()}" + (f" · {mode}" if mode else "") if name else ""
+        labels = {
+            "running": playing or "Running",
+            "pausing": "Pausing after this match",
+            "paused": "Paused",
+            "waiting": "On a break",
+            "stopping": "Stopping",
+            "error": "Stopped by an error",
+            "idle": "Stopped",
+        }
+        status = {
+            "running": discord.Status.online,
+            "pausing": discord.Status.online,
+            "paused": discord.Status.idle,
+            "waiting": discord.Status.idle,
+            "stopping": discord.Status.dnd,
+            "error": discord.Status.dnd,
+            "idle": discord.Status.idle,
+        }.get(state, discord.Status.online)
+        kind = discord.ActivityType.playing if state == "running" else discord.ActivityType.watching
+        return status, discord.Activity(type=kind, name=tr(labels.get(state, state))[:128])
+
+    async def watch_presence(self):
+        last = None
+        while not self.client.is_closed():
+            try:
+                status, activity = self.current_presence()
+                current = (status, activity.type, activity.name)
+                if current != last:
+                    await self.client.change_presence(status=status, activity=activity)
+                    last = current
+            except Exception as error:
+                print(f"Discord status not updated: {type(error).__name__}")
+            await asyncio.sleep(5)
 
     async def reply(self, interaction, message):
         if isinstance(message, str):
-            await interaction.response.send_message(message, ephemeral=True)
+            await interaction.response.send_message(tr(message), ephemeral=True)
         else:
             await interaction.response.send_message(embed=discord.Embed.from_dict(message.embed()), ephemeral=True)
 
@@ -139,7 +190,7 @@ class DiscordBot:
                     try:
                         apply_suggestion(key, on)
                     except ValueError:
-                        await interaction.response.send_message("This suggestion is no longer available.", ephemeral=True)
+                        await interaction.response.send_message(tr("This suggestion is no longer available."), ephemeral=True)
                         return
                     updated = self.coach_view(focus=key)
                 await interaction.response.edit_message(**updated)
@@ -159,10 +210,10 @@ class DiscordBot:
         while time.time() - start_time < TIMEOUT:
             state = self.runtime_manager.get_status().get("state")
             if state == wanted:
-                await interaction.followup.send(mention + text, ephemeral=True)
+                await interaction.followup.send(mention + tr(text), ephemeral=True)
                 return
             if state != waiting:
-                await interaction.followup.send(f"{mention}{STATES.get(state, state)}.", ephemeral=True)
+                await interaction.followup.send(f"{mention}{tr(STATES.get(state, state))}.", ephemeral=True)
                 return
             await asyncio.sleep(1)
 
@@ -200,7 +251,8 @@ class DiscordBot:
             Image.fromarray(frame).save(image, format="PNG")
             image.seek(0)
             await interaction.response.send_message(
-                time.strftime("Brawl Stars at %H:%M:%S"), files=[discord.File(image, filename="screenshot.png")], ephemeral=True)
+                tr("Brawl Stars at {time}", time=time.strftime("%H:%M:%S")),
+                files=[discord.File(image, filename="screenshot.png")], ephemeral=True)
 
         @command("brawlers", COMMANDS["brawlers"])
         async def brawlers(interaction):

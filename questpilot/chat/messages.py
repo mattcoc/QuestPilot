@@ -4,6 +4,8 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 
+from questpilot.chat.i18n import chat_language, tr
+
 YELLOW, GREEN, RED = 0xFFC400, 0x2E9E5B, 0xD93A2B
 VERBS = {"win": "Win {} battles", "play": "Play {} battles", "damage": "Deal {} damage", "defeat": "Defeat {} enemies",
          "trophies": "Gain {} trophies", "heal": "Heal {} health", "again": "Use Play Again {} times"}
@@ -51,26 +53,31 @@ class Message:
         self.footer = [line for line in lines if line]
         return self
 
-    def body(self, bold, escape, limit):
+    def body(self, bold, escape, limit, locale):
         def rich(text):
-            return re.sub(r"\*\*(.+?)\*\*", lambda m: bold(m[1]), escape(text))
+            return re.sub(r"\*\*(.+?)\*\*", lambda m: bold(m[1]), escape(tr(text, locale=locale)))
 
-        blocks = [([bold(escape(heading))] if heading else []) + [rich(line) for line in lines] for heading, lines in self.sections]
+        blocks = [([bold(escape(tr(heading, locale=locale)))] if heading else []) + [rich(line) for line in lines]
+                  for heading, lines in self.sections]
         while blocks and sum(len(line) + 1 for block in blocks for line in block) + len(blocks) > limit:
             max(blocks, key=len).pop()
             blocks = [block for block in blocks if block]
         return "\n\n".join("\n".join(block) for block in blocks)
 
     def telegram(self, limit=4000):
-        title = f"<b>{html.escape(self.title)}</b>"
-        footer = f"<blockquote>{html.escape(chr(10).join(self.footer))}</blockquote>" if self.footer else ""
-        body = self.body(lambda text: f"<b>{text}</b>", html.escape, limit - len(title) - len(footer) - 4)
+        locale = chat_language()
+        title = f"<b>{html.escape(tr(self.title, locale=locale))}</b>"
+        footer_text = "\n".join(tr(line, locale=locale) for line in self.footer)
+        footer = f"<blockquote>{html.escape(footer_text)}</blockquote>" if self.footer else ""
+        body = self.body(lambda text: f"<b>{text}</b>", html.escape, limit - len(title) - len(footer) - 4, locale)
         return "\n\n".join(part for part in (title, body, footer) if part)
 
     def embed(self):
-        embed = {"title": self.title, "description": self.body(lambda text: f"**{text}**", str, 4000), "color": self.color}
+        locale = chat_language()
+        embed = {"title": tr(self.title, locale=locale)[:256],
+                 "description": self.body(lambda text: f"**{text}**", str, 4000, locale), "color": self.color}
         if self.footer:
-            embed["footer"] = {"text": "\n".join(self.footer)}
+            embed["footer"] = {"text": "\n".join(tr(line, locale=locale) for line in self.footer)}
         return embed
 
 
@@ -80,23 +87,33 @@ def bar(current, goal):
 
 
 def count(n, one, many=None):
-    return f"{n:,} {one if n == 1 else many or one + 's'}"
+    many = many or one + "s"
+    locale = chat_language()
+    if locale in ("ru", "pl"):
+        if n % 10 == 1 and n % 100 != 11 and (locale == "ru" or n == 1):
+            return tr("{n} " + one, locale=locale, n=f"{n:,}")
+        if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+            few = "{n} " + many + " | few"
+            translated = tr(few, locale=locale, n=f"{n:,}")
+            if not translated.endswith(" | few"):
+                return translated
+    return tr("{n} " + (one if n == 1 else many), locale=locale, n=f"{n:,}")
 
 
 def either(names):
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+    return names[0] if len(names) == 1 else tr("{start} or {last}", start=", ".join(names[:-1]), last=names[-1])
 
 
 def quest_title(quest):
     if quest["kind"] not in VERBS:
         return quest["title"].capitalize()
-    text = VERBS[quest["kind"]].format(f"{quest['goal']:,}")
+    text = tr(VERBS[quest["kind"]].replace("{}", "{n}"), n=f"{quest['goal']:,}")
     if quest["brawlers"]:
-        text += f" with {either([name.title() for name in quest['brawlers']])}"
+        text += " " + tr("with {names}", names=either([name.title() for name in quest["brawlers"]]))
     if quest["modes"]:
-        text += f" in {either(quest['modes'])}"
+        text += " " + tr("in {modes}", modes=either(quest["modes"]))
     if quest["place"]:
-        text += f" {PLACES.get(quest['place'], '')}"
+        text += " " + tr(PLACES.get(quest["place"], ""))
     return text.strip()
 
 
@@ -145,11 +162,12 @@ def newly_done(before, after):
 
 def pass_line(snapshot):
     data = (snapshot or {}).get("pass")
-    return f"Brawl Pass level {data['level']} · {data['xp']:,} / {data['goal']:,} XP" if data else ""
+    return tr("Brawl Pass, level {level}", level=data["level"]) + f" · {data['xp']:,} / {data['goal']:,} XP" if data else ""
 
 
 def session_line(matches, wins, trophies):
-    return f"Session: {count(matches, 'match', 'matches')} · {count(wins, 'win')} · {trophies:+,} trophies" if matches else ""
+    return tr("Session: {matches} · {wins} · {trophies} trophies",
+              matches=count(matches, "match", "matches"), wins=count(wins, "win"), trophies=f"{trophies:+,}") if matches else ""
 
 
 def goal_line(item, current):
@@ -158,7 +176,7 @@ def goal_line(item, current):
 
 def goal_progress(item, current):
     current, goal = current or 0, int(item["push_until"])
-    return f"{bar(current, goal)} **{current:,}** / {goal:,} {GOALS[item['type']]}"
+    return f"{bar(current, goal)} **{current:,}** / {goal:,} {tr(GOALS[item['type']])}"
 
 
 def open_quests(snapshot):
@@ -168,10 +186,10 @@ def open_quests(snapshot):
 def add_quests(message, snapshot, limit=None):
     mine, others = split_quests(snapshot)
     modes = sorted((q for q in snapshot["quests"] if q["status"] == "later"), key=lambda q: -q["current"] / q["goal"])
-    for quests, heading in ((mine, f"Now, with {snapshot['playing'].title()}"), (others, "Later, with other brawlers"), (modes, "Later, in other modes")):
+    for quests, heading in ((mine, tr("Now, with {name}", name=snapshot["playing"].title())), (others, "Later, with other brawlers"), (modes, "Later, in other modes")):
         lines = [quest_line(q) for q in quests[:limit]]
         if limit and len(quests) > limit:
-            lines.append(f"and {len(quests) - limit} more")
+            lines.append(tr("and {n} more", n=len(quests) - limit))
         message.add(lines, heading)
     return message
 
@@ -182,13 +200,14 @@ def quests_message(snapshot, running_since=None, wanted=True):
     if not snapshot:
         return Message("No quests read yet").add("They are read when the bot reaches the lobby.")
     todo = open_quests(snapshot)
-    message = Message(with_xp(f"{count(len(todo), 'quest')} to do", todo) if todo else "Every quest the bot can do is done")
+    message = Message(with_xp(tr("{quests} to do", quests=count(len(todo), "quest")), todo) if todo else "Every quest the bot can do is done")
     add_quests(message, snapshot)
     statuses = Counter(q["status"] for q in snapshot["quests"])
-    message.add([f"{statuses[status]} {reason}" for status, reason in SKIPPED.items() if statuses[status]], "Skipped")
+    message.add([f"{statuses[status]} {tr(reason)}" for status, reason in SKIPPED.items() if statuses[status]], "Skipped")
     read_at = time.strftime("%H:%M" if time.time() - snapshot["updated_at"] < 43200 else "%d %b, %H:%M", time.localtime(snapshot["updated_at"]))
     old = running_since is None or snapshot["updated_at"] < running_since
-    return message.close([pass_line(snapshot), f"Read at {read_at}{', before this session' if old and running_since else ''}."])
+    read = "Read at {time}, before this session." if old and running_since else "Read at {time}."
+    return message.close([pass_line(snapshot), tr(read, time=read_at)])
 
 
 def status_message(runtime, session, snapshot, queue, wanted=True):
@@ -199,48 +218,57 @@ def status_message(runtime, session, snapshot, queue, wanted=True):
         message.add(runtime["last_error"])
     todo = open_quests(snapshot)
     if not runtime["is_running"]:
-        message.add([with_xp(f"{count(len(todo), 'quest')} to do at the last reading", todo) if todo else "", pass_line(snapshot)])
+        message.add([with_xp(tr("{quests} to do at the last reading", quests=count(len(todo), "quest")), todo) if todo else "", pass_line(snapshot)])
         return message.add("Your brawler list is empty: add one in the interface before starting." if not queue else "")
     if snapshot and snapshot["updated_at"] >= runtime["session_started_at"]:
         mine, _ = split_quests(snapshot)
-        where = f" in {snapshot['mode']}" if snapshot["mode"] else ""
-        message.add([f"Playing **{snapshot['playing'].title()}**{where}",
-                     f"Working on {len(mine)} of {count(len(todo), 'quest')} to do, {FOCUS[snapshot.get('focus', 'win')]}" if mine else "No quest left to do: playing your brawler list."])
+        where = " " + tr("in {modes}", modes=snapshot["mode"]) if snapshot["mode"] else ""
+        message.add([tr("Playing **{name}**", name=snapshot["playing"].title()) + where,
+                     tr("Working on {current} of {total} to do, {focus}", current=len(mine),
+                        total=count(len(todo), "quest"), focus=tr(FOCUS[snapshot.get("focus", "win")]))
+                     if mine else "No quest left to do: playing your brawler list."])
     elif queue:
-        message.add([f"Playing **{queue[0]['brawler'].title()}**"] if wanted else ["Playing for trophies", goal_line(queue[0], queue[0]["current_value"])])
+        message.add([tr("Playing **{name}**", name=queue[0]["brawler"].title())] if wanted else ["Playing for trophies", goal_line(queue[0], queue[0]["current_value"])])
     minutes = int(time.time() - runtime["session_started_at"]) // 60
     return message.close([pass_line(snapshot), session_line(session["total_matches"], session["wins"], session["trophy_delta"]),
-                        (f"Running for {minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"Running for {minutes} min")
+                        (tr("Running for {h} h {m} min", h=minutes // 60, m=minutes % 60) if minutes >= 60 else tr("Running for {m} min", m=minutes))
                         + (f" · {runtime['fps']} FPS" if runtime.get("fps") else "")])
 
 
 TRIALS = {"position": ("watching every enemy in fights", "watching only the nearest enemy in fights"),
           "retreat": ("retreating sooner", "retreating later"), "distance": ("fighting from farther away", "fighting from closer"),
           "alone": ("waiting for teammates when alone against more enemies", "fighting on when alone against more enemies"),
-          "ball": ("finishing the fight before going for the ball", "leaving the fight sooner to go for the ball")}
+          "ball": ("finishing the fight before going for the ball", "leaving the fight sooner to go for the ball"),
+          "far_shots": ("shooting at far enemies even with little ammo", "saving the shots for close enemies with little ammo")}
 
 
 def trial_name(trial):
-    return f"{TRIALS[trial['param']][trial['to'] < trial['from']].capitalize()}, {FOCUS[trial['objective']]} with a {trial['role']}"
+    action = tr(TRIALS[trial["param"]][trial["to"] < trial["from"]])
+    return tr("{action}, {focus} with a {role}", action=action[:1].upper() + action[1:],
+              focus=tr(FOCUS[trial["objective"]]), role=tr(trial["role"]))
 
 
 def coach_message(report):
-    message = Message(count(len(report["suggestions"]), "suggestion") + " from the coach" if report["suggestions"] else "The coach has no suggestions yet")
+    message = Message(tr("{suggestions} from the coach", suggestions=count(len(report["suggestions"]), "suggestion"))
+                      if report["suggestions"] else "The coach has no suggestions yet")
     for item in report["suggestions"]:
-        text = item["text"].format(name=item["brawler"].title(), rate=f"{item['rate']:,}", others=f"{item['others']:,}")
-        message.add(f"• {text} {'Applied.' if item['applied'] else '' if item['sure'] else 'First sign, more matches are needed.'}".strip())
+        text = tr(item["text"], name=item["brawler"].title(), rate=f"{item['rate']:,}", others=f"{item['others']:,}")
+        note = tr("Applied.") if item["applied"] else "" if item["sure"] else tr("First sign, more matches are needed.")
+        message.add(f"• {text} {note}".strip())
     if report["enabled"]:
-        message.add([f"• {trial_name(t)}: {min(t['usual'], t['changed'])} of {t['goal']} matches each way" for t in report["trials"][:4]], "Being tried")
-    message.add([f"• {trial_name(c)}: {'kept' if c['decision'] == 'adopted' else 'dropped'}" for c in report["changes"][:5]], "Latest results")
-    return message.add(f"Learned from {count(report['matches'], 'match', 'matches')}.")
+        message.add([f"• {trial_name(t)}: " + tr("{done} of {goal} matches each way", done=min(t["usual"], t["changed"]), goal=t["goal"])
+                     for t in report["trials"][:4]], "Being tried")
+    message.add([f"• {trial_name(c)}: " + tr("kept" if c["decision"] == "adopted" else "dropped")
+                 for c in report["changes"][:5]], "Latest results")
+    return message.add(tr("Learned from {matches}.", matches=count(report["matches"], "match", "matches")))
 
 
-CHOICES = {"avoid": "use {} less", "best_damage": "{} for damage", "best_defeat": "{} to defeat enemies", "best_heal": "{} to heal"}
+CHOICES = {"avoid": "use {name} less", "best_damage": "{name} for damage", "best_defeat": "{name} to defeat enemies", "best_heal": "{name} to heal"}
 
 
 def coach_buttons(report):
     """[(text, suggestion, whether to apply it)] for the suggestions the user can accept or undo from a chat."""
-    return [(f"{'Undo' if item['applied'] else 'Apply'}: {CHOICES[item['kind']].format(item['brawler'].title())}", item["id"], not item["applied"])
+    return [(tr("Undo" if item["applied"] else "Apply") + ": " + tr(CHOICES[item["kind"]], name=item["brawler"].title()), item["id"], not item["applied"])
             for item in report["suggestions"] if item["applicable"]]
 
 
@@ -253,11 +281,11 @@ def coach_page(report, page=0, focus=None):
     message = coach_message(current)
     buttons = coach_buttons(current)
     if last:
-        message.title = f"{count(len(items), 'suggestion')} from the coach · {page + 1}/{last + 1}"
+        message.title = tr("{suggestions} from the coach", suggestions=count(len(items), "suggestion")) + f" · {page + 1}/{last + 1}"
     if page:
-        buttons.append(("‹ Previous", page - 1, None))
+        buttons.append(("‹ " + tr("Previous"), page - 1, None))
     if page < last:
-        buttons.append(("Next ›", page + 1, None))
+        buttons.append((tr("Next") + " ›", page + 1, None))
     return message, buttons
 
 
@@ -270,20 +298,20 @@ def brawlers_message(queue, wanted=True):
 
 
 def mode_label(choice, names):
-    return {"auto": "Automatic", "lobby": "The one in the lobby"}.get(choice) or names[choice]
+    return tr({"auto": "Automatic", "lobby": "The one in the lobby"}.get(choice) or names[choice])
 
 
 def modes_message(report, quests, changed=False):
     names, choice, opened = report["names"], report["choice"], report["open"]
-    message = Message(f"Mode for trophies: {mode_label(choice, names)}")
+    message = Message(tr("Mode for trophies") + ": " + mode_label(choice, names))
     if choice == "auto":
         message.add("The bot picks the mode that suits the brawler, from public win rates and its own results.")
-        message.add(", ".join(names[mode] for mode in report["best"]), "Best for the brawler in play")
+        message.add(", ".join(tr(names[mode]) for mode in report["best"]), "Best for the brawler in play")
     elif choice == "lobby":
         message.add("The bot stays in the mode you select in the game.")
     elif opened and choice not in opened:
-        message.add(f"{names[choice]} was not open at the last look. Until it opens, the bot plays the mode in the lobby.")
-    message.add(", ".join(names[mode] for mode in opened) or "Not read yet: the bot opens the menu at the first match for trophies.", "Open at the last look")
+        message.add(tr("{mode} was not open at the last look. Until it opens, the bot plays the mode in the lobby.", mode=tr(names[choice])))
+    message.add(", ".join(tr(names[mode]) for mode in opened) or "Not read yet: the bot opens the menu at the first match for trophies.", "Open at the last look")
     message.add("Quests come first and choose their own mode." if quests else "")
     return message.add("It counts from the next lobby." if changed else "")
 
@@ -304,12 +332,13 @@ def history_message(items):
     if not matches:
         return Message("No matches yet")
     won, lost = (sum(match["result"] == result for match, _ in matches) for result in ("victory", "defeat"))
-    return Message(f"Last {count(len(matches), 'match', 'matches')}: {won} won, {lost} lost").add([
-        f"{match['date_sort'][11:16]} **{name.title()}** {RESULTS.get(match['result'], match['result'])}, {match['trophy_delta']:+,} trophies" for match, name in matches])
+    return Message(tr("Last {matches}: {won} won, {lost} lost", matches=count(len(matches), "match", "matches"), won=won, lost=lost)).add([
+        tr("{time} **{name}** {result}, {trophies} trophies", time=match["date_sort"][11:16], name=name.title(),
+           result=tr(RESULTS.get(match["result"], match["result"])), trophies=f"{match['trophy_delta']:+,}") for match, name in matches])
 
 
 def help_message(commands):
-    return Message("Commands").add([f"/{name}: {description}" for name, description in commands.items()])
+    return Message("Commands").add([f"/{name}: {tr(description)}" for name, description in commands.items()])
 
 
 def notification(kind, stage):
@@ -326,33 +355,36 @@ def notification(kind, stage):
         message = Message("All quests done", color=GREEN)
         message.add([f"• {quest_title(q)}" for q in done], "Just completed")
         message.add("QuestPilot has stopped, as you chose. Press Start to look for new quests." if stage.quests.stops else
-                    f"QuestPilot goes on with your brawler list and looks for new quests every hour. Now playing **{name}**.")
+                    tr("QuestPilot goes on with your brawler list and looks for new quests every hour. Now playing **{name}**.", name=name))
     elif kind == "quests_completed":
-        message = Message(with_xp("Quest completed" if len(done) == 1 else f"{len(done)} quests completed", done, "+"), color=GREEN)
+        message = Message(with_xp(tr("Quest completed") if len(done) == 1 else tr("{n} quests completed", n=len(done)), done, "+"), color=GREEN)
         message.add([quest_title(done[0])] if len(done) == 1 else [f"• {quest_title(q)}" for q in done])
         if todo:
-            message.add([with_xp(f"{count(len(todo), 'quest')} left", todo), f"Now playing **{name}**, {FOCUS[snapshot.get('focus', 'win')]}"])
+            message.add([with_xp(tr("{quests} left", quests=count(len(todo), "quest")), todo),
+                         tr("Now playing **{name}**, {focus}", name=name, focus=tr(FOCUS[snapshot.get("focus", "win")]))])
     elif kind == "completed":
-        message = Message(f"{name} reached {int(item['push_until']):,} {GOALS[item['type']]}", color=GREEN).add(goal_progress(item, current))
+        message = Message(tr("{name} reached {goal} {unit}", name=name, goal=f"{int(item['push_until']):,}", unit=tr(GOALS[item["type"]])),
+                          color=GREEN).add(goal_progress(item, current))
         message.add("That was the last goal in your list, so QuestPilot has stopped. Add brawlers and press Start to go on.", "List finished")
     elif kind == "brawler_goal":
         following = stage.brawlers_pick_data[1]
-        message = Message(f"{name} reached {int(item['push_until']):,} {GOALS[item['type']]}", color=GREEN).add(goal_progress(item, current))
+        message = Message(tr("{name} reached {goal} {unit}", name=name, goal=f"{int(item['push_until']):,}", unit=tr(GOALS[item["type"]])),
+                          color=GREEN).add(goal_progress(item, current))
         message.add(goal_line(following, following[following["type"]]), "Next in your list")
     elif kind == "trophy_milestone":
-        message = Message(f"{name} passed {current // MILESTONE * MILESTONE:,} trophies", color=GREEN).add(goal_progress(item, current))
-        message.add(f"**{int(item['push_until']) - current:,}** trophies to your goal")
+        message = Message(tr("{name} passed {n} trophies", name=name, n=f"{current // MILESTONE * MILESTONE:,}"), color=GREEN).add(goal_progress(item, current))
+        message.add(tr("**{n}** trophies to your goal", n=f"{int(item['push_until']) - current:,}"))
     elif kind == "bot_is_stuck":
         message = Message("Brawl Stars does not restart", color=RED).add(
             "QuestPilot has stopped. Open the game, then press Start.")
-        message.add(with_xp(f"{count(len(todo), 'quest')} still to do", todo) if todo else "")
+        message.add(with_xp(tr("{quests} still to do", quests=count(len(todo), "quest")), todo) if todo else "")
     elif kind == "bot_failed_brawler_selection":
-        message = Message(f"Could not select {name}", color=RED).add(
-            f"{name} goes to the end of your list and QuestPilot tries the next brawler. Check that {name} is unlocked and that the game is in English.")
+        message = Message(tr("Could not select {name}", name=name), color=RED).add(
+            tr("{name} goes to the end of your list and QuestPilot tries the next brawler. Check that {name} is unlocked and that the game is in English.", name=name))
     elif todo and stage.quests.active:
-        message = add_quests(Message(with_xp(f"{count(len(todo), 'quest')} to do", todo)), snapshot, 3)
+        message = add_quests(Message(with_xp(tr("{quests} to do", quests=count(len(todo), "quest")), todo)), snapshot, 3)
     else:
-        message = Message(f"Playing for {GOALS[item['type']]} with {name}").add(goal_progress(item, current))
+        message = Message(tr("Playing for {unit} with {name}", unit=tr(GOALS[item["type"]]), name=name)).add(goal_progress(item, current))
         message.add("No quest left to do for now." if stage.quests.enabled else "")
 
     played = observer.match_history[stage.matches_before:]

@@ -34,6 +34,7 @@ POSITIONING = tuning.get("position", 1.0) > 0.5
 LOW_AMMO = player_ammo < 0.34 and not must_hold
 REGROUPING = tuning.get("alone", 1.0) > 0.5 and objective == "win" and showdown is None
 FIGHT_DISTANCES = {"SNIPER": (0.65, 0.92), "LOBS": (0.58, 0.9), "RANGED": (0.6, 0.92)}
+FAR_SHOTS = tuning.get("far_shots", 1.0) > 0.5
 REACH = 1.2 if objective == "damage" else 1.0
 LEAVE_FOR_BALL = 0.6 * tuning.get("ball", 1.0)
 WOUNDED = 0.85
@@ -210,8 +211,13 @@ def is_picking_up_ball():
     position, holder = get_ball()
     return position is not None and holder is None and get_distance(position, player_pos) < TILE_SIZE * 1.8
 
+def is_shot_wasted(enemy_coords, enemy_distance):
+    if FAR_SHOTS or must_hold or player_ammo >= 0.67 or enemy_distance < attack_range * 0.8:
+        return False
+    return not [e for e in enemy_brawler_data if get_entity_pos(e) == enemy_coords and (get_health(e) or 1.0) < 0.3]
+
 def try_attack(enemy_coords, enemy_distance):
-    if enemy_distance > attack_range or is_picking_up_ball() or EMPTY:
+    if enemy_distance > attack_range or is_picking_up_ball() or EMPTY or is_shot_wasted(enemy_coords, enemy_distance):
         return False
     if CAMPING and persistent_data.get("hidden_since") and enemy_distance > attack_range * 0.7:
         return False

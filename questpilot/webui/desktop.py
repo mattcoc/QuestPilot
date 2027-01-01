@@ -6,6 +6,7 @@ import ctypes
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -193,6 +194,79 @@ def extend_titlebar(window, hwnd):
 
 
 def install_titlebar(window, local_url):
+    resize_timer = None
+    normal_size = None
+
+    def toggle_maximize(form, hwnd, user32):
+        nonlocal resize_timer, normal_size
+        from ctypes import wintypes
+        from System.Windows.Forms import Screen, Timer
+
+        class Placement(ctypes.Structure):
+            _fields_ = [
+                ("length", wintypes.UINT), ("flags", wintypes.UINT), ("show", wintypes.UINT),
+                ("minimum", wintypes.POINT), ("maximum", wintypes.POINT), ("normal", wintypes.RECT),
+            ]
+
+        if resize_timer is not None:
+            return
+        restoring = bool(user32.IsZoomed(hwnd))
+        animation_setting = (ctypes.c_uint * 2)(ctypes.sizeof(ctypes.c_uint) * 2, 0)
+        placement = Placement()
+        placement.length = ctypes.sizeof(placement)
+        if (not user32.SystemParametersInfoW(0x0048, ctypes.sizeof(animation_setting), animation_setting, 0)
+                or not animation_setting[1] or not user32.GetWindowPlacement(hwnd, ctypes.byref(placement))):
+            user32.SendMessageW(hwnd, 0x0112, 0xF120 if restoring else 0xF030, 0)
+            return
+
+        def bounds():
+            return form.Left, form.Top, form.Width, form.Height
+
+        def move(rect):
+            user32.SetWindowPos(hwnd, None, *rect, 0x0014)
+
+        start = bounds()
+        if restoring:
+            user32.ShowWindow(hwnd, 9)
+            target = bounds()
+            if normal_size is not None:
+                target = (*target[:2], *normal_size)
+                normal_size = None
+            move(start)
+        else:
+            normal_size = start[2:]
+            work = Screen.FromControl(form).WorkingArea
+            border = (form.Width - form.ClientSize.Width) // 2
+            target = (work.Left - border, work.Top - 1, work.Width + 2 * border, work.Height + border + 1)
+
+        started = time.monotonic()
+        timer = Timer()
+        timer.Interval = 15
+        resize_timer = timer
+
+        def tick(*_):
+            nonlocal resize_timer
+            progress = min(1.0, (time.monotonic() - started) / 0.22)
+            eased = 1 - (1 - progress) ** 3
+            move(tuple(round(a + (b - a) * eased) for a, b in zip(start, target)))
+            if progress == 1:
+                timer.Stop()
+                timer.Dispose()
+                resize_timer = None
+                if not restoring:
+                    placement.show = 3
+                    user32.SetWindowPlacement(hwnd, ctypes.byref(placement))
+
+        timer.Tick += tick
+        timer.Start()
+
+    def stop_resize(*_):
+        nonlocal resize_timer
+        if resize_timer is not None:
+            resize_timer.Stop()
+            resize_timer.Dispose()
+            resize_timer = None
+
     def update_bounds(form, *_):
         from System.Drawing import Rectangle
         from System.Windows.Forms import Screen
@@ -224,6 +298,8 @@ def install_titlebar(window, local_url):
         def control():
             nonlocal result
             hwnd = ctypes.c_void_p(form.Handle.ToInt64())
+            WM_SYSCOMMAND = 0x0112
+            SC_MINIMIZE = 0xF020
             if action == "init":
                 GWL_STYLE, WS_DLGFRAME = -16, 0x00400000
                 style = user32.GetWindowLongW(hwnd, GWL_STYLE)
@@ -234,10 +310,11 @@ def install_titlebar(window, local_url):
                     user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0027)
                     update_bounds(form)
                     form.Move += update_bounds
+                    form.FormClosed += stop_resize
             elif action in ("drag", "resize-top"):
                 from System.Windows.Forms import Cursor, Screen
 
-                if not user32.GetAsyncKeyState(1) & 0x8000:
+                if resize_timer is not None or not user32.GetAsyncKeyState(1) & 0x8000:
                     return
                 point = Cursor.Position
                 if action == "drag":
@@ -261,9 +338,11 @@ def install_titlebar(window, local_url):
                         user32.SetWindowPos(hwnd, None, x - border, work.Top - 1, work.Width // 2 + 2 * border,
                                             work.Height + border + 1, 0x0014)
             elif action == "toggle":
-                user32.ShowWindow(hwnd, 9 if user32.IsZoomed(hwnd) else 3)
+                toggle_maximize(form, hwnd, user32)
             elif action == "minimize":
-                user32.ShowWindow(hwnd, 6)
+                if resize_timer is not None:
+                    return
+                user32.SendMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)
             result = bool(user32.IsZoomed(hwnd))
 
         form.Invoke(Action(control))

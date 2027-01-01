@@ -108,7 +108,7 @@ function now(store) {
     const buttons = !queue.length ? `<a class="btn primary" href="#brawlers">${t("Choose brawlers")}</a>`
         : !on || runtime.state === "paused"
             ? `<button class="btn primary" data-run="start">${t(on ? "Resume" : "Start")}</button>`
-            : `<button class="btn primary" title="${t("Pause after this match")}" data-run="pause" ${runtime.state !== "running" ? "disabled" : ""}>${t("Pause")}</button>`;
+            : `<button class="btn primary" title="${t("Pause after this match")}" data-run="pause" ${runtime.state !== "running" ? "disabled" : ""}>${t("Pause after this match")}</button>`;
     const session = history.session_summary;
     return `<div class="now">${queue.length && name ? portrait(name, "big") : ""}<div><h2>${heading}</h2><p class="muted">${text}</p></div></div>
         ${runtime.state === "error" ? `<p class="error">${esc(t(runtime.last_error))}</p>` : ""}

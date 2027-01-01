@@ -323,7 +323,7 @@ class QuestManager:
 
     def click(self, name):
         x, y = load_toml_as_dict("cfg/buttons_config.toml")[name]
-        self.wc.click(x, y, already_include_ratio=False)
+        self.wc.click(x, y, already_include_ratio=False, key=name)
 
     def go_home(self):
         """From a menu to the lobby, where the same spot opens the side menu instead."""

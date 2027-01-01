@@ -1,5 +1,5 @@
 import { get, post, put, del, upload } from "./api.js";
-import { language, plural, setLanguage, t } from "./i18n.js";
+import { language, languages, plural, setLanguage, t } from "./i18n.js";
 import { $, $$, attempt, confirmBox, dialog, esc, toast } from "./ui.js";
 import { offerTuning } from "./tuning.js";
 import { showUpdate } from "./main.js";
@@ -9,7 +9,7 @@ const num = (section, key, label, help, more) => ({ section, key, label, help, t
 const text = (section, key, label, help, more) => ({ section, key, label, help, type: "text", ...more });
 const choice = (section, key, label, help, options, more) => ({ section, key, label, help, type: "select", options, ...more });
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const daily = { only: "daily" }, cycle = { only: "cycle" };
+const daily = { only: "daily" }, cycle = { only: "cycle" }, paused = { only: "pause" };
 
 const PAGES = {
     play: ["Play", [["", [
@@ -41,7 +41,10 @@ const PAGES = {
         num("general", "schedule_hours", "Plays for (hours)", "It can go past midnight.", { min: 0.1, step: 0.1, ...daily }),
         num("general", "schedule_play_minutes", "Plays for (minutes)", "", { min: 1, ...cycle }),
         num("general", "schedule_rest_minutes", "Rests for (minutes)", "", { min: 1, ...cycle }),
-        choice("general", "schedule_break", "During a break", "Only MuMuPlayer can be closed and opened again by the bot. With another emulator, it closes the game.", [["wait", "Wait in the lobby"], ["close_game", "Close Brawl Stars"], ["close_emulator", "Close MuMuPlayer"]], { only: "daily cycle" }),
+        toggle("general", "schedule_pause", "Pause every day", "The bot stops at these hours, whatever is chosen above, and then goes on by itself."),
+        text("general", "schedule_pause_from", "Pause from", "The time of this PC.", { type: "time", ...paused }),
+        text("general", "schedule_pause_to", "Pause until", "It can go past midnight.", { type: "time", ...paused }),
+        choice("general", "schedule_break", "During a break", "Only MuMuPlayer can be closed and opened again by the bot. With another emulator, it closes the game.", [["wait", "Wait in the lobby"], ["close_game", "Close Brawl Stars"], ["close_emulator", "Close MuMuPlayer"]], { only: "daily cycle pause" }),
     ]]]],
     styles: ["Play style", []],
     emulator: ["Emulator", [["", [
@@ -68,12 +71,13 @@ const PAGES = {
         toggle("webhook", "ping_when_stuck", "When the bot gets stuck", ""),
     ]], ["Discord", [
         text("webhook", "webhook_url", "Webhook address", "Where notifications are posted.", { type: "password", secret: true }),
-        text("webhook", "discord_bot_token", "Bot token", "For the remote commands. Needs a full restart. The bot takes the QuestPilot name and picture the first time.", { type: "password", secret: true }),
+        text("webhook", "discord_bot_token", "Bot token", "For the remote commands. Needs a full restart. The bot takes the QuestPilot name and picture the first time, and shows whether it is running, paused or stopped.", { type: "password", secret: true }),
         text("webhook", "discord_id", "Your user ID", "Who gets mentioned and may use the commands."),
         text("webhook", "discord_guild_id", "Server ID", "Where the commands are installed."),
+        text("webhook", "discord_client_id", "Application ID", "Shows Playing QuestPilot on your Discord profile, with the brawler and what the bot is doing. Discord must be open."),
     ]]]],
     interface: ["Interface", [["", [
-        choice("local", "language", "Language", "", [["en", "English"], ["it", "Italiano"]]),
+        choice("local", "language", "Language", "", languages),
         choice("local", "style", "Style", "", [["win11", "Windows 11"], ["win10", "Windows 10"], ["win7", "Windows 7"], ["xp", "Windows XP"], ["win98", "Windows 98"], ["mac", "macOS"], ["linux", "Linux"]]),
         choice("local", "theme", "Theme", "", [["default", "Style default"], ["auto", "System"], ["light", "Light"], ["dark", "Dark"]]),
         choice("general", "interface_mode", "Open in", "Needs a full restart. With no window, the interface stays reachable at its address.", [["desktop", "Its own window"], ["browser", "The browser"], ["headless", "No window"]]),
@@ -127,7 +131,8 @@ function field(f) {
     const at = `id="${id}" data-section="${f.section}" data-key="${f.key}" ${f.help ? `aria-describedby="${id}-help"` : ""}`;
     const secret = f.secret && store.settings[f.section]._secret_status?.[f.key];
     let input;
-    if (f.only && !f.only.includes(store.settings.general.schedule_mode)) return "";
+    const { schedule_mode: mode, schedule_pause: pause } = store.settings.general;
+    if (f.only && !f.only.includes(mode) && !(pause && f.only.includes("pause"))) return "";
     if (f.type === "days") return `<div class="setting"><div id="${id}"><strong>${t(f.label)}</strong></div><div class="days" role="group" aria-labelledby="${id}">${DAYS.map((day, i) => `<label><input type="checkbox" data-day="${i}" ${value.includes(i) ? "checked" : ""}><span>${t(day)}</span></label>`).join("")}</div></div>`;
     if (f.type === "checkbox") input = `<input type="checkbox" ${at} ${value ? "checked" : ""}>`;
     else if (f.type === "select") input = `<select ${at}>${f.options.map(([v, label]) => `<option value="${v}" ${v === value ? "selected" : ""}>${t(label)}</option>`).join("")}</select>`;
@@ -149,7 +154,7 @@ function option(style, o) {
 function styles() {
     const current = store.playstyles.current;
     return `<h2>${t("Play style")}</h2><p class="lead">${t("How the bot moves and attacks. Choose one written for the brawlers and the mode you play.")}</p><div style="margin-top:16px">${store.playstyles.items.map((s) =>
-        `<div class="style-row"><div><strong>${esc(s.name)}</strong> ${s.is_active ? `<span class="flag">${t("In use")}</span>` : ""}<p>${esc(s.description)}</p><p>${esc([s.author, s.date].filter(Boolean).join(", "))}</p></div>
+        `<div class="style-row"><div><strong>${esc(s.name)}</strong> ${s.is_active ? `<span class="flag">${t("In use")}</span>` : ""}<p>${esc(t(s.description))}</p><p>${esc([s.author, s.date].filter(Boolean).join(", "))}</p></div>
         ${s.is_active ? "" : `<div class="actions"><button class="btn small" data-use="${esc(s.filename)}" aria-label="${esc(t("Use {name}", { name: s.name }))}">${t("Use")}</button><button class="btn small" data-drop="${esc(s.filename)}" data-label="${esc(s.name)}" aria-label="${esc(t("Delete {name}", { name: s.name }))}">${t("Delete")}</button></div>`}</div>`).join("")}</div>
         <div class="actions" style="margin-top:20px"><button class="btn" data-tool="style">${t("Add a .pyla file")}</button><input id="styleFile" type="file" accept=".pyla" hidden></div>
         ${current?.options.length ? `<h2>${t("Options of {name}", { name: esc(current.name) })}</h2><p class="lead" style="margin-bottom:16px">${t("They apply from the next lobby.")}</p>${current.options.map((o) => option(current, o)).join("")}` : ""}`;
@@ -194,7 +199,10 @@ async function save(input) {
     const { section, key } = input.dataset;
     const value = input.type === "checkbox" ? input.checked : input.value.trim();
     if (section === "local") {
-        if (key === "language") return setLanguage(value);
+        if (key === "language") {
+            store.settings.general = await put("/api/settings/general", { language: value });
+            return setLanguage(store.settings.general.language);
+        }
         document.documentElement.dataset[key] = value;
         try {
             localStorage.setItem(key === "style" ? "questpilotStyle" : "questpilotTheme", value);
@@ -213,9 +221,9 @@ async function save(input) {
         store.settings[section] = await put(`/api/settings/${section}`, { [key]: value });
         toast("Saved.");
         if (input.type === "password") render();
-        if (key === "schedule_mode") {
+        if (key === "schedule_mode" || key === "schedule_pause") {
             render();
-            $("#set-general-schedule_mode", root).focus();
+            $(`#set-general-${key}`, root).focus();
         }
     } catch (error) {
         toast(error.message);
@@ -292,7 +300,7 @@ function report(job) {
         ${row("Bot work on each image", r.processing, (p) => ms(p.frame_ms), "bot_processing")}
         ${row("Touch", r.input_latency, (p) => ms(p.input_ms.median))}
         ${row("Ping to the game", r.ping, (p) => ms(p.rtt_ms.median))}
-        <p>${esc(r.verdict?.summary || "")}</p><ul class="muted">${[...(r.verdict?.notes || []), ...(r.verdict?.tips || [])].map((line) => `<li>${esc(line)}</li>`).join("")}</ul>`;
+        <p>${esc(t(r.verdict?.summary || ""))}</p><ul class="muted">${[...(r.verdict?.notes || []), ...(r.verdict?.tips || [])].map((line) => `<li>${esc(t(line))}</li>`).join("")}</ul>`;
 }
 
 function benchmark() {
@@ -348,6 +356,8 @@ async function click(button) {
 export function show(element, data) {
     root = element;
     store = data;
+    const wanted = location.hash.split("/")[1];
+    if (Object.hasOwn(PAGES, wanted)) page = wanted;
     render();
     root.addEventListener("click", (event) => {
         const button = event.target.closest("button");

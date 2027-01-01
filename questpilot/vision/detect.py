@@ -1,10 +1,12 @@
 import ast
 import json
 import os
+import sys
 import threading
 import weakref
 from collections import deque
 from contextlib import contextmanager
+from functools import cache
 
 from questpilot.vision.entity_model import decode_pose, read_layout
 from questpilot.vision.model_input import uint8_input_model
@@ -53,6 +55,18 @@ _sessions = weakref.WeakValueDictionary()
 _sessions_lock = threading.Lock()
 _cpu_arena = None       # True once the shared CPU arena is registered, False when this ORT cannot
 _cpu_arena_lock = threading.Lock()  # not _sessions_lock: session factories run while _shared_session holds that one
+
+
+@cache
+def _preload_cuda_libraries():
+    """onnxruntime-gpu[cuda,cudnn] installs the NVIDIA libraries in site-packages, where Linux does not look for them:
+    without this the CUDA provider fails to load. Once per process, before the first CUDA session."""
+    if sys.platform != "linux" or not hasattr(ort, "preload_dlls"):
+        return
+    try:
+        ort.preload_dlls()
+    except Exception as exc:
+        print(f"Could not load the NVIDIA libraries ({exc}); the CPU is used if CUDA does not start.")
 
 
 def _shared_cpu_arena():
@@ -229,7 +243,8 @@ class Detect:
         """device and threads replace the settings (cpu_or_gpu, used_threads) when the PC is being measured."""
         threads_to_use = threads or ("auto" if device else load_toml_as_dict("cfg/general_config.toml")['used_threads'])
 
-        def get_optimal_threads(max_limit=6):
+        def get_optimal_threads():
+            max_limit = 4 if sys.platform == "linux" else 6
             threads = os.cpu_count() or 1
             threads_amount = min(threads, max(2, threads // 2), max_limit)
             print(f"Detected {threads} CPU threads, using {threads_amount} threads.")
@@ -308,6 +323,9 @@ class Detect:
         else:
             so.intra_op_num_threads = self.optimal_threads_amount
             so.inter_op_num_threads = self.optimal_threads_amount
+            if sys.platform == "linux":
+                so.inter_op_num_threads = 1
+                so.add_session_config_entry("session.intra_op.allow_spinning", "0")
             if _shared_cpu_arena():
                 so.add_session_config_entry("session.use_env_allocators", "1")
         return so
@@ -353,6 +371,8 @@ class Detect:
         if onnx_provider == "CPUExecutionProvider":
             return self._cpu_session(), onnx_provider
 
+        if onnx_provider == "CUDAExecutionProvider":
+            _preload_cuda_libraries()
         try:
             model = self._shared_session(onnx_provider, lambda: self._create_session(
                 self._session_options(True), [onnx_provider, "CPUExecutionProvider"]))

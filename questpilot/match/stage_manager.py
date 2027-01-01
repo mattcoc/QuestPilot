@@ -7,11 +7,12 @@ from questpilot.goals.objectives import focus_of
 from questpilot.goals import queue_edits
 from questpilot.goals.brawl_api import player_brawlers
 from questpilot.chat.messages import MILESTONE
+from questpilot.device.window_controller import SAFE_TAP, SAFE_TAP_SPREAD
 from questpilot.goals import game_modes
 from questpilot.goals.game_modes import NOT_PLAYED
 from questpilot.goals.quests import QuestManager, changes_mode, lobby_mode, lobby_trophies, stop_after_quests
 from questpilot.match.result_reader import read_place
-from questpilot.match.state_finder import get_state, is_underdog
+from questpilot.match.state_finder import get_state, is_in_match_making, is_underdog
 from questpilot.match.trophy_observer import TrophyObserver, MatchResult
 from questpilot.utils import sleep_ui, find_template_center, load_toml_as_dict, normalize_brawler_filename, notify_user, save_brawler_data, save_screen
 
@@ -23,9 +24,6 @@ PRESENT_SWIPE_DIRECTIONS = ((0, -1), (0, 1), (1, 0), (-1, 0))   # up, down, righ
 PRESENT_SWIPE_SECONDS = 0.15
 PRESENT_SWIPES_PER_ROUND = 6
 PRESENT_LOST_SECONDS = 10.0
-# Where an unknown screen is tapped after a present: any tap goes on from a reward, and in the lobby this is empty
-# background, while the middle is the brawler and would open the brawler menu.
-PRESENT_SAFE_TAP = (300, 720)
 PRESENT_SCREENS = ("present", "daily_wins", "match")
 PRESENT_MAX_SECONDS = 90.0
 PRESENT_ROUNDS_PER_CHECK = 3
@@ -83,7 +81,7 @@ class StageManager:
             'brawler_selection': self.quit_shop,
             'popup': self.close_pop_up,
             'match': lambda: 0,
-            'match_making': lambda: 0,
+            'match_making': self.cancel_matchmaking_for_pause,
             'loading': lambda: 0,     # wait: a tap now may reach the lobby (the friend menu's "+" slot, Play)
             'lobby': self.start_game,
             'star_drop_regular': lambda: self.click_star_drop("regular"),
@@ -403,6 +401,13 @@ class StageManager:
         notify_user("trophy_milestone", self.window_controller.screenshot(), self)
         self.matches_since_last_webhook_ping = 0
 
+    def cancel_matchmaking_for_pause(self):
+        if self.runtime_control and self.runtime_control.should_pause():
+            frame = self.window_controller.screenshot()
+            exit_button = is_in_match_making(frame, locate=True)
+            if exit_button:
+                self.window_controller.click(*exit_button)
+
     def start_game(self):
         if self._should_stop() or self._should_pause():
             return
@@ -459,12 +464,15 @@ class StageManager:
             return
         self.window_controller.release_movement()
         self.start_coach()
+        if self._should_stop() or self._should_pause():
+            return
         self.window_controller.press("proceed")
         print("Pressed to start a match")
         sleep_ui(2)
 
     def _should_leave_screen(self):
-        return self._should_stop() or self._should_pause()
+        """Not for a pause: it begins in the lobby, and only these taps lead there."""
+        return self._should_stop()
 
     def _current_screen(self):
         """(frame, state) of the latest frame, read now; (None, None) when the feed is stale."""
@@ -512,7 +520,7 @@ class StageManager:
                 swipe_round += 1
             else:
                 self.window_controller.press("middle")
-                if self._sleep_interruptible(1):
+                if self._sleep_interruptible(1, allow_pause=False):
                     return
 
     def rip_present(self, swipe_round=0):
@@ -534,10 +542,10 @@ class StageManager:
             time.sleep(0.05)
         state = self._current_screen()[1]
         if state == "match":
-            wc.click(*PRESENT_SAFE_TAP, already_include_ratio=False)
+            wc.click(*SAFE_TAP, already_include_ratio=False, spread=SAFE_TAP_SPREAD)
         elif state in PRESENT_SCREENS:
             wc.press("middle")
-        self._sleep_interruptible(0.3)
+        self._sleep_interruptible(0.3, allow_pause=False)
 
     def _claw_held(self):
         return hasattr(self, '_buffie_thread') and self._buffie_thread.is_alive()
@@ -584,7 +592,7 @@ class StageManager:
                 return
             self.Lobby_automation.check_for_idle(frame)
             self.window_controller.press("middle")
-            if self._sleep_interruptible(BUFFIE_TAP_INTERVAL):
+            if self._sleep_interruptible(BUFFIE_TAP_INTERVAL, allow_pause=False):
                 return
 
     def exit_showdown(self):
@@ -780,7 +788,7 @@ class StageManager:
         print("Game has ended", current_state)
 
     def quit_shop(self):
-        self.window_controller.click(100 * self.window_controller.width_ratio, 60 * self.window_controller.height_ratio)
+        self.window_controller.click(100, 60, already_include_ratio=False, spread=(45, 20))
         sleep_ui(1)
 
     def close_pop_up(self):

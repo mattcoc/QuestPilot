@@ -1,5 +1,6 @@
 """The commands of the Telegram and Discord bots that change the brawler list or run the bot. bot is the DiscordBot, which holds both services."""
 from questpilot.chat.messages import GOALS, STATES, Message, brawlers_message, history_message, modes_message
+from questpilot.chat.i18n import tr
 from questpilot.goals import game_modes
 from questpilot.goals.quests import quests_wanted
 from questpilot.utils import normalize_brawler_filename
@@ -11,14 +12,14 @@ MAX_GOAL = 100_000
 def listed(bot, title, items):
     running = bot.runtime_manager.get_status()["is_running"]
     message = brawlers_message(items, quests_wanted())
-    message.sections.insert(0, (None, [f"**{title}**" + (" It counts from the next lobby." if running else "")]))
+    message.sections.insert(0, (None, [f"**{tr(title)}**" + (" " + tr("It counts from the next lobby.") if running else "")]))
     return message
 
 
 def goal(text):
     number = str(text).replace(",", "").replace(".", "")
     if not number.isdigit() or not 0 < int(number) <= MAX_GOAL:
-        raise ValueError(f"The goal must be a number from 1 to {MAX_GOAL:,}.")
+        raise ValueError(tr("The goal must be a number from 1 to {max}.", max=f"{MAX_GOAL:,}"))
     return int(number)
 
 
@@ -38,24 +39,24 @@ def add(bot, args):
         target = int(data.get_settings_payload("general")["default_trophy_target"])
     known = next((item for item in data.get_queue_data() if item["brawler"].lower() == name.lower()), {})
     entry = {"trophies": 0, "wins": 0, "win_streak": 0, "automatically_pick": True, **known, "brawler": name, "type": kind, "push_until": target}
-    return listed(bot, f"{name.title()}: {target:,} {GOALS[kind]}.", data.add_or_update_queue_item(entry))
+    return listed(bot, f"{name.title()}: {target:,} {tr(GOALS[kind])}.", data.add_or_update_queue_item(entry))
 
 
 def remove(bot, args):
     name = bot.data_service.find_brawler(" ".join(args))
     if all(item["brawler"].lower() != name.lower() for item in bot.data_service.get_queue_data()):
-        raise ValueError(f"{name.title()} is not in your list.")
-    return listed(bot, f"{name.title()} removed.", bot.data_service.delete_queue_item(name))
+        raise ValueError(tr("{name} is not in your list.", name=name.title()))
+    return listed(bot, tr("{name} removed.", name=name.title()), bot.data_service.delete_queue_item(name))
 
 
 def sort(bot, args):
     high = bool(args) and args[0].lower().startswith(("high", "most", "desc"))
-    return listed(bot, f"{'Most' if high else 'Fewest'} trophies first.", bot.data_service.sort_queue(high))
+    return listed(bot, "Most trophies first." if high else "Fewest trophies first.", bot.data_service.sort_queue(high))
 
 
 def pushall(bot, args):
     result = bot.data_service.sync_queue_with_account(True, goal(args[0]) if args else None)
-    return listed(bot, f"{result['added']} brawlers added.", result["items"])
+    return listed(bot, tr("{n} brawlers added.", n=result["added"]), result["items"])
 
 
 def modes(bot):

@@ -6,6 +6,8 @@ import shutil
 import glob
 import importlib
 
+LINUX = sys.platform == "linux"
+
 # --- LOOP-PROOF BOOTSTRAP ---
 
 def bootstrap():
@@ -79,7 +81,8 @@ def get_gpu_info():
 
 def cuda_works():
     """Whether a model really runs on CUDA: onnxruntime-gpu installs fine even without the CUDA libraries it needs."""
-    check = ("import onnxruntime as o; s = o.InferenceSession('models/tileDetector.onnx', providers=['CUDAExecutionProvider']); "
+    preload = "o.preload_dlls(); " if LINUX else ""     # as in questpilot/vision/detect.py
+    check = (f"import onnxruntime as o; {preload}s = o.InferenceSession('models/tileDetector.onnx', providers=['CUDAExecutionProvider']); "
              "raise SystemExit(s.get_providers()[0] != 'CUDAExecutionProvider')")
     return subprocess.run([sys.executable, "-c", check], capture_output=True).returncode == 0
 
@@ -87,29 +90,45 @@ def use_directml():
     subprocess.call([sys.executable, "-m", "pip", "uninstall", "-y", "onnxruntime-gpu", "onnxruntime-directml"])
     subprocess.check_call([sys.executable, "-m", "pip", "install", "onnxruntime-directml~=1.24"])
 
+def install_linux_onnx(gpu_type):
+    """onnxruntime-gpu where CUDA works, else onnxruntime: never both, they share the same folder."""
+    pip = [sys.executable, "-m", "pip"]
+    uninstall = pip + ["uninstall", "-y", "onnxruntime", "onnxruntime-gpu"]
+    subprocess.call(uninstall)
+    if gpu_type == "nvidia":
+        try:
+            subprocess.check_call(pip + ["install", "onnxruntime-gpu[cuda,cudnn]~=1.24"])
+            if cuda_works():
+                return "ONNX Runtime (CUDA)"
+            print("CUDA is not usable on this machine, installing the CPU version instead.")
+        except subprocess.CalledProcessError as error:
+            print(f"Could not install onnxruntime-gpu ({error}), installing the CPU version instead.")
+        subprocess.call(uninstall)
+    subprocess.check_call(pip + ["install", "onnxruntime~=1.24"])
+    return "ONNX Runtime (CPU)"
+
 # --- MAIN SETUP ---
 install_requires = [
     "aiohttp~=3.13",
     "opencv-python~=4.11",
     "numpy~=2.3",
-    "onnxruntime-directml~=1.24",
     "requests~=2.32",
     "toml~=0.10",
     "pillow>=11.2.1",
     "discord.py~=2.7",
     "packaging>=25.0",
-    "pywin32>=311",
     "adbutils~=2.12",
     "av~=12.3",
     "Flask~=3.1",
     "pycryptodome~=3.21",
-    "pywebview~=6.2.1",
     "pyclipper>=1.3",
     "shapely>=2.0",
     "six>=1.16",
     "pyyaml>=6.0",
     "tqdm>=4.66"
 ]
+if not LINUX:   # on Linux install_linux_onnx chooses the ONNX Runtime
+    install_requires += ["onnxruntime-directml~=1.24", "pywin32>=311", "pywebview~=6.2.1"]
 
 setup(
     name="QuestPilot",
@@ -129,7 +148,9 @@ if any(cmd in sys.argv for cmd in ["install", "develop"]):
         gpu_type, cc = get_gpu_info()
         installed_onnx = "ONNX Runtime (DirectML)"
 
-        if gpu_type == "nvidia":
+        if LINUX:
+            installed_onnx = install_linux_onnx(gpu_type)
+        elif gpu_type == "nvidia":
             try:
                 subprocess.check_call([sys.executable, "-m", "pip", "install", "onnxruntime-gpu"])
                 if not cuda_works():

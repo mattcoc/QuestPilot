@@ -10,6 +10,7 @@ async function setup() {
         button.setAttribute("aria-label", button.title);
     }
     function sync(maximized) {
+        if (typeof maximized !== "boolean") return;
         bar.classList.toggle("maximized", maximized);
         label(toggle, maximized ? "Restore" : "Maximize");
     }

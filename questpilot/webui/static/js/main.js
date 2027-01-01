@@ -1,5 +1,5 @@
-import { get, post } from "./api.js";
-import { t } from "./i18n.js";
+import { get, post, put } from "./api.js";
+import { language, t, useLanguage } from "./i18n.js";
 import { $, dialog, esc, setHTML, toast } from "./ui.js";
 import * as quests from "./quests.js";
 import * as brawlers from "./brawlers.js";
@@ -8,6 +8,7 @@ import * as history from "./history.js";
 import * as log from "./log.js";
 import * as settings from "./settings.js";
 import { offerTuning } from "./tuning.js";
+import { openQuickStart } from "./quickstart.js";
 
 const VIEWS = { quests, brawlers, coach, history, log, settings };
 const LABELS = { quests: "Dashboard", brawlers: "Brawlers", coach: "Coach", history: "History", log: "Log", settings: "Settings" };
@@ -39,7 +40,7 @@ function showDiscord({ url }) {
     link.title = t("QuestPilot on Discord");
     link.setAttribute("aria-label", link.title);
     link.hidden = false;
-    setHTML($("#community"), `<span class="discord-logo"><img src="/static/discord.png" width="44" height="34" alt=""></span>
+    setHTML($("#community"), `<span class="discord-logo"><img src="/static/discord-white.svg" width="40" height="30" alt=""></span>
         <div><h2>${t("Join the QuestPilot Discord")}</h2><p>${t("Get help with the setup, report bugs, suggest ideas and hear about new versions.")}</p></div>
         <a class="btn" href="${esc(url)}" target="_blank" rel="noreferrer">${t("Join the server")}</a>`);
 }
@@ -117,6 +118,12 @@ function askStats() {
 async function start() {
     try {
         const data = await get("/api/bootstrap");
+        if (data.settings.general.language) {
+            useLanguage(data.settings.general.language);
+        } else {
+            data.settings.general = await put("/api/settings/general", { language }).catch(() => data.settings.general);
+            useLanguage(data.settings.general.language);
+        }
         Object.assign(store, { runtime: data.runtime, queue: data.queue, history: data.history, settings: data.settings, playstyles: data.playstyles, brawlers: data.brawlers });
         store.quests = (await get("/api/quests")).snapshot;
         store.modes = (await get("/api/modes")).modes;
@@ -125,8 +132,15 @@ async function start() {
         const license = '<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noreferrer">CC BY-NC 4.0</a>';
         setHTML($("#credits"), t("QuestPilot is a modified version of {upstream}, licensed {license}. Not affiliated with Supercell.", { upstream, license }));
         showDiscord(data.links.discord);
+        $("#nav").setAttribute("aria-label", t("Main"));
         $("#support span").textContent = t("Support");
         $("#support").title = t("Support my work on Ko-fi. It is optional and unlocks nothing.");
+        $("#guide span").textContent = t("Quick start");
+        $("#guide").title = t("Where everything is");
+        $("#guide").addEventListener("click", (event) => {
+            event.preventDefault();
+            openQuickStart();
+        });
         $("#update").addEventListener("click", async (event) => {
             if (!event.target.closest("[data-update]")) return;
             try {
@@ -139,6 +153,7 @@ async function start() {
         route();
         refresh();
         setTimeout(loop, 2000);
+        if (data.quickstart?.show) await openQuickStart({ markSeen: true });
         if (data.privacy_prompt?.show) await askStats();
         if (!store.runtime.is_running && (await get("/api/pc-tuning").catch(() => null))?.ask) offerTuning(store);
     } catch (error) {

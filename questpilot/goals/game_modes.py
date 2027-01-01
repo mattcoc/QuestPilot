@@ -162,7 +162,7 @@ class ModePicker:
         self.menu_retry = 0
 
     def tap(self, x, y):
-        self.quests.wc.click(x * 1.2, y * 1.2, already_include_ratio=False)
+        self.quests.wc.click(x * 1.2, y * 1.2, already_include_ratio=False, spread=(25, 10))
 
     def wanted(self, quests, current):
         now = time.time()

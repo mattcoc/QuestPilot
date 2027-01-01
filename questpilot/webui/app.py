@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from questpilot import updater, usage_stats
+from questpilot import quickstart, updater, usage_stats
 from datetime import date
 import hmac
 from io import BytesIO
 import logging
 import mimetypes
+import os
 from pathlib import Path
 import secrets
 import threading
@@ -17,6 +18,7 @@ from PIL import Image
 from werkzeug.exceptions import HTTPException
 
 from questpilot.chat.discord_bot import DiscordBot
+from questpilot.chat.discord_presence import DiscordPresence
 from questpilot.goals import game_modes
 from questpilot.goals.coach import apply_suggestion, report
 from questpilot.goals.quests import load_snapshot
@@ -233,6 +235,11 @@ def create_app(pyla_main, start_discord_bot=False):
         usage_stats.set_choice(value, from_prompt=True)
         return jsonify({"ok": True, "usage_stats": value})
 
+    @app.post("/api/quickstart/seen")
+    def quickstart_seen():
+        quickstart.mark_seen()
+        return jsonify({"ok": True})
+
     @app.errorhandler(KeyError)
     @app.errorhandler(FileNotFoundError)
     @app.errorhandler(ValueError)
@@ -375,6 +382,8 @@ def create_app(pyla_main, start_discord_bot=False):
 
     @app.post("/api/pc-tuning")
     def pc_tuning_start():
+        if os.name != "nt":
+            return jsonify({"ok": False, "message": "PC tuning is available on Windows."}), 409
         from questpilot.device import pc_tuning
         if (request.get_json(silent=True) or {}).get("agree") is not True:
             pc_tuning.decline()
@@ -387,6 +396,8 @@ def create_app(pyla_main, start_discord_bot=False):
 
     @app.get("/api/pc-tuning")
     def pc_tuning_status():
+        if os.name != "nt":
+            return jsonify({"ok": True, "ask": False, "tuning": None})
         from questpilot.device import pc_tuning
         job = benchmark_job.get("tuning")
         return jsonify({"ok": True, "ask": pc_tuning.should_ask(), "tuning": job.status() if job else None})
@@ -514,5 +525,6 @@ def create_app(pyla_main, start_discord_bot=False):
     if start_discord_bot:
         _start_discord_bot_thread(app)
         TelegramBot(discord_bot).start()
+        DiscordPresence(runtime_manager, data_service).start()
 
     return app

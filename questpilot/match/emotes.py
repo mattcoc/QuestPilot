@@ -25,7 +25,7 @@ WHEEL_TIMEOUT_S = 1.2
 WHEEL_MAX_MISSES = 3            # the bubble is not where it should be: leave it alone for WHEEL_REST_S
 WHEEL_REST_S = 300.0
 TAP_S = 0.05
-TAP_JITTER = 6
+TAP_JITTER = 14
 
 SPIN_PERIOD_S = 0.6             # one circle: ~0.2 tiles of radius at walking speed
 SPIN_BURST_S = (1.0, 1.6)

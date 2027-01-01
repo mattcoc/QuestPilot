@@ -699,8 +699,8 @@ def interpret_pyla_code(pyla_code, context):
 
         if compiled_code is not None:
             exec(compiled_code, safe_globals)
-    except Exception as e:
-        print(f"Error executing .pyla code")
+    except Exception:
+        print("Error executing .pyla code")
         traceback.print_exc()
         return None, safe_globals
 

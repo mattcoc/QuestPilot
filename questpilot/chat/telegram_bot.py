@@ -7,6 +7,7 @@ from PIL import Image
 
 from questpilot.chat.bot_profile import set_telegram
 from questpilot.chat import commands as remote
+from questpilot.chat.i18n import chat_language, tr
 from questpilot.goals.coach import apply_suggestion, report
 from questpilot.chat.messages import COMMANDS, Message, brawlers_message, coach_page, help_message, mode_buttons, quests_message, status_message
 from questpilot.goals.quests import load_snapshot, quests_wanted
@@ -24,6 +25,7 @@ class TelegramBot:
         self.bot = bot
         self.offset = None
         self.registered_token = None
+        self.registered_language = None
 
     @staticmethod
     def credentials():
@@ -84,7 +86,7 @@ class TelegramBot:
             answer = "Applied: it counts from the next choice of brawler." if on == "1" else "Undone."
         except ValueError:
             answer = "This suggestion is no longer available."
-        self.call(token, "answerCallbackQuery", json={"callback_query_id": query["id"], "text": answer})
+        self.call(token, "answerCallbackQuery", json={"callback_query_id": query["id"], "text": tr(answer)[:200]})
         self.show_coach(token, chat_id, message.get("message_id"), focus=key)
 
     def send_screenshot(self, token, chat_id):
@@ -97,7 +99,7 @@ class TelegramBot:
         Image.fromarray(frame).save(image, format="JPEG", quality=90)
         image.seek(0)
         self.call(token, "sendPhoto", timeout=30, files={"photo": ("screenshot.jpg", image, "image/jpeg")},
-                  data={"chat_id": chat_id, "caption": time.strftime("Brawl Stars at %H:%M:%S")})
+                  data={"chat_id": chat_id, "caption": tr("Brawl Stars at {time}", time=time.strftime("%H:%M:%S"))})
 
     def handle(self, token, chat_id, message):
         if str(message.get("chat", {}).get("id")) != chat_id:
@@ -129,9 +131,13 @@ class TelegramBot:
         return help_message(COMMANDS)
 
     def poll(self, token, chat_id):
-        if self.registered_token != token:
+        locale = chat_language()
+        token_changed = self.registered_token != token
+        if token_changed or self.registered_language != locale:
             self.call(token, "setMyCommands", json={"commands": [
-                {"command": name, "description": description} for name, description in COMMANDS.items()]})
+                {"command": name, "description": tr(description, locale=locale)[:256]} for name, description in COMMANDS.items()]})
+            self.registered_language = locale
+        if token_changed:
             self.offset = None
             self.registered_token = token
             print("Telegram commands ready.")

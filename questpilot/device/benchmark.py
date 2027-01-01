@@ -509,8 +509,8 @@ def verdict(result):
         tips.append("Keep Brawl Stars open and moving while you test: a still screen sends fewer frames.")
     if ratings.get("bot_processing") in ("fair", "slow"):
         if processing.get("device") == "CPU":
-            tips.append("The models run on the CPU. Set CPU or GPU to Auto in Debug settings so a GPU is used when "
-                        "there is one (DirectML works on most graphics cards).")
+            tips.append("The models run on the CPU. Set Run the vision on to Automatic in Settings > Emulator so a GPU "
+                        "is used when there is one (DirectML works on most graphics cards).")
         else:
             tips.append("Close the debug view and other programs that use the GPU while QuestPilot runs.")
 

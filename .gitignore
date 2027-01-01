@@ -20,6 +20,7 @@ game_modes.json
 *.broken
 questpilot.log
 cfg/usage_stats.json
+cfg/quickstart.json
 cfg/playstyle_options.json
 cfg/pc_tuning.json
 cfg/screen_size.json

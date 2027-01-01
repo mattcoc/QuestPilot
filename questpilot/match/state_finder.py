@@ -24,7 +24,7 @@ region_data = load_toml_as_dict("./cfg/lobby_config.toml")['template_matching']
 match_result_crop_region = region_data['match_result']
 
 
-def is_template_in_region(image, template_path, region, threshold=None, channel=None, scale=1):
+def is_template_in_region(image, template_path, region, threshold=None, channel=None, scale=1, locate=False):
     if threshold is None:
         threshold = load_toml_as_dict("cfg/bot_config.toml").get("state_detection_confidence", 0.75)
     current_height, current_width = image.shape[:2]
@@ -55,7 +55,11 @@ def is_template_in_region(image, template_path, region, threshold=None, channel=
     min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
     if should_print_debug_info:
         print(f"Template matching for {template_path} in region {region} yielded max_val: {max_val}")
-    return max_val > threshold
+    if max_val <= threshold:
+        return False
+    if locate:
+        return new_x + max_loc[0] + loaded_template.shape[1] // 2, new_y + max_loc[1] + loaded_template.shape[0] // 2
+    return True
 
 
 cached_templates = {}
@@ -214,15 +218,15 @@ def is_in_trophy_reward(image):
 
 
 def is_in_brawl_pass(image):
-    return is_template_in_region(image, states_path + 'brawl_pass_house.png', region_data['brawl_pass_house'])
+    return is_template_in_region(image, states_path + 'brawl_pass_house.PNG', region_data['brawl_pass_house'])
 
 
 def is_in_star_road(image):
-    return is_template_in_region(image, states_path + "go_back_arrow.png", region_data['go_back_arrow'])
+    return is_template_in_region(image, states_path + "go_back_arrow.PNG", region_data['go_back_arrow'])
 
 
-def is_in_match_making(image):
-    return is_template_in_region(image, states_path + "exit_match_making.png", region_data['exit_match_making'])
+def is_in_match_making(image, locate=False):
+    return is_template_in_region(image, states_path + "exit_match_making.png", region_data['exit_match_making'], locate=locate)
 
 
 def is_in_prestige_milestone(image):

@@ -16,6 +16,33 @@ from questpilot.utils import config_bool, load_toml_as_dict, save_dict_as_toml, 
 brawl_stars_width, brawl_stars_height = 1920, 1080
 
 press_coords_dict = load_toml_as_dict("cfg/buttons_config.toml")
+# Where an unknown screen is tapped when Play must not be pressed: any tap goes on from a reward, and in the lobby this
+# is empty background, while the middle is the brawler and would open the brawler menu.
+SAFE_TAP = (600, 250)
+SAFE_TAP_SPREAD = (40, 30)
+# Where a tap on each button may land: left, top, right, bottom on a 1920x1080 screen, well inside its edges.
+TAP_AREAS = {
+    "attack": (1701, 771, 1745, 815),
+    "super": (1496, 865, 1528, 897),
+    "gadget": (1629, 973, 1661, 1005),
+    "proceed": (1540, 952, 1715, 980),
+    "play_again": (1275, 978, 1325, 1002),
+    "continue_or_equip": (610, 980, 790, 1020),
+    "brawlers_menu": (60, 445, 155, 540),
+    "select_brawler": (75, 942, 430, 1020),
+    "middle": (880, 480, 1040, 600),
+    "brawler_search": (1490, 38, 1640, 64),
+    "first_brawler_icon": (350, 215, 560, 385),
+    "exit_showdown": (890, 980, 1010, 1020),
+    "exit_friend_menu": (1812, 36, 1848, 64),
+    "reject_team_invite": (670, 651, 890, 701),
+    "close_supercell_id": (204, 47, 236, 79),
+    "quests": (364, 935, 454, 1030),
+    "quests_home": (1796, 30, 1871, 70),
+    "mode_menu": (808, 965, 1208, 1030),
+    "mode_trophies_tab": (538, 1016, 658, 1040),
+    "mode_ranked_tab": (902, 1016, 1022, 1040),
+}
 KNOWN_BS_PACKAGES = ("com.supercell.brawlstars", "bsd.suitcase.release")
 
 
@@ -197,6 +224,7 @@ class WindowController:
 
             self.scrcpy_client.add_listener(scrcpy.EVENT_FRAME, self.on_scrcpy_frame)
             self.scrcpy_client.start(threaded=True)
+            self._touch_recovered = False
             atexit.register(self.close)
             print("Scrcpy client started successfully.")
             self.start_fast_capture()
@@ -208,7 +236,7 @@ class WindowController:
             raise
         except Exception:
             self.close()
-            raise Exception(f"Error during ADB/scrcpy initialization\nFailed to connect to the emulator/device.\nMake sure you have ADB enabled in your emulator settings. If you don't know how, check https://vimeo.com/1174882529?fl=pl&fe=s.\n if it still doesn't work, check https://discord.com/channels/1205263029269438574/1227618442073342002/1499331741838610433 to try fixing it.")
+            raise Exception("Error during ADB/scrcpy initialization\nFailed to connect to the emulator/device.\nMake sure you have ADB enabled in your emulator settings. If you don't know how, check https://vimeo.com/1174882529?fl=pl&fe=s.\n if it still doesn't work, check https://discord.com/channels/1205263029269438574/1227618442073342002/1499331741838610433 to try fixing it.")
         self.are_we_moving = False
         self.PID_JOYSTICK = 1
         self.PID_ATTACK = 2
@@ -484,6 +512,12 @@ class WindowController:
             self.movement_joystick_x, self.movement_joystick_y = movement_joystick[0] * self.width_ratio, movement_joystick[1] * self.height_ratio
             self.original_movement_joystick = (self.movement_joystick_x, self.movement_joystick_y)
             self.scale_factor = min(self.width_ratio, self.height_ratio)
+            if not getattr(self, "_touch_recovered", True):
+                self._touch_recovered = True
+                self.recover_touch_input()
+                frame, frame_time = self.get_latest_frame()
+                if frame is not None:
+                    return frame
         return frame
 
     def reset_to_default_resolution(self):
@@ -496,6 +530,18 @@ class WindowController:
         self.movement_joystick_x, self.movement_joystick_y = movement_joystick[0] * self.width_ratio, movement_joystick[1] * self.height_ratio
         self.original_movement_joystick = (self.movement_joystick_x, self.movement_joystick_y)
         self.scale_factor = min(self.width_ratio, self.height_ratio)
+
+    def recover_touch_input(self):
+        """A previous session can leave a finger down, and then every tap is ignored. Lift it and reconnect scrcpy so the next tap is a fresh press."""
+        client = getattr(self, "scrcpy_client", None)
+        if client is not None and client.resolution:
+            try:
+                client.control.touch(8, 8, scrcpy.ACTION_UP, -1)
+                time.sleep(0.05)
+            except Exception as exc:
+                print(f"Could not lift a leftover touch: {exc}")
+        if not self.reconnect_scrcpy():
+            print("Touch input was not reset; taps may be ignored until the emulator is restarted.")
 
     def touch_down(self, x, y, pointer_id=0):
         started = time.perf_counter()
@@ -548,11 +594,11 @@ class WindowController:
     def move(self, x, y):
         if not self.are_we_moving:
             if self.original_movement_joystick[0] is not None:
-                self.movement_joystick_x = self.original_movement_joystick[0] + random.randint(-5, 5) * self.width_ratio
-                self.movement_joystick_y = self.original_movement_joystick[1] + random.randint(-5, 5) * self.height_ratio
+                self.movement_joystick_x = self.original_movement_joystick[0] + random.randint(-15, 15) * self.width_ratio
+                self.movement_joystick_y = self.original_movement_joystick[1] + random.randint(-15, 15) * self.height_ratio
             else:
-                self.movement_joystick_x = 180 * self.width_ratio + random.randint(-5, 5) * self.width_ratio
-                self.movement_joystick_y = 900 * self.height_ratio + random.randint(-5, 5) * self.height_ratio
+                self.movement_joystick_x = 180 * self.width_ratio + random.randint(-15, 15) * self.width_ratio
+                self.movement_joystick_y = 900 * self.height_ratio + random.randint(-15, 15) * self.height_ratio
         target_x = self.movement_joystick_x + x
         target_y = self.movement_joystick_y + y
         if not self.are_we_moving:
@@ -575,13 +621,23 @@ class WindowController:
             self.are_we_moving = False
             self.last_joystick_pos = (None, None)
 
-    def click(self, x: int, y: int, delay=0.02, already_include_ratio=True, touch_up=True, touch_down=True):
+    def tap_point(self, x, y, key=None, spread=(10, 10)):
+        """A random point of the button called key, or around x, y when it has no area or was moved out of it."""
+        wr, hr = self.width_ratio, self.height_ratio
+        left, top, right, bottom = TAP_AREAS.get(key, (0, 0, 0, 0))
+        if left * wr <= x <= right * wr and top * hr <= y <= bottom * hr:
+            x, y = random.uniform(left, right) * wr, random.uniform(top, bottom) * hr
+        else:
+            x += random.uniform(-spread[0], spread[0]) * wr
+            y += random.uniform(-spread[1], spread[1]) * hr
+        return max(0, min(self.width - 1, int(x))), max(0, min(self.height - 1, int(y)))
+
+    def click(self, x: int, y: int, delay=0.02, already_include_ratio=True, touch_up=True, touch_down=True, key=None, spread=(10, 10)):
         if not already_include_ratio:
             x = x * self.width_ratio
             y = y * self.height_ratio
         if touch_down:
-            x = max(0, min(self.width - 1, int(x + random.randint(-10, 10) * self.width_ratio)))
-            y = max(0, min(self.height - 1, int(y + random.randint(-10, 10) * self.height_ratio)))
+            x, y = self.tap_point(x, y, key, spread)
             self._click_position = (x, y)
             self.touch_down(x, y, pointer_id=self.PID_ATTACK)
         elif touch_up:
@@ -605,14 +661,14 @@ class WindowController:
         x, y = press_coords_dict[key]
         target_x = x * self.width_ratio
         target_y = y * self.height_ratio
-        self.click(target_x, target_y, delay, touch_up=touch_up, touch_down=touch_down)
+        self.click(target_x, target_y, delay, touch_up=touch_up, touch_down=touch_down, key=key)
         return True
 
     def press_through_android(self, key):
         """A longer tap sent with Android's own command, for when the game ignores press()."""
         if key == "proceed" and not self.can_proceed():
             return
-        x, y = (int(value) for value in self.press_position(key))
+        x, y = self.tap_point(*self.press_position(key), key)
         try:
             self.device.shell(f"input swipe {x} {y} {x} {y} 120", timeout=5)
         except Exception as exc:
@@ -639,13 +695,22 @@ class WindowController:
             print(f"Failed to type text through ADB: {exc}")
             return False
 
-    def swipe(self, start_x, start_y, end_x, end_y, duration=0.2):
+    def swipe(self, start_x, start_y, end_x, end_y, duration=0.2, aimed=False):
+        """Never twice from the same point. An aimed swipe moves only along its own line, which keeps its direction."""
         dist_x = end_x - start_x
         dist_y = end_y - start_y
         distance = math.sqrt(dist_x ** 2 + dist_y ** 2)
 
         if distance == 0:
             return
+
+        if aimed:
+            shift = random.uniform(-10, 10) * (self.scale_factor or 1)
+            shift_x, shift_y = dist_x / distance * shift, dist_y / distance * shift
+        else:
+            shift_x, shift_y = random.uniform(-25, 25) * self.width_ratio, random.uniform(-25, 25) * self.height_ratio
+        start_x, end_x = start_x + shift_x, end_x + shift_x
+        start_y, end_y = start_y + shift_y, end_y + shift_y
 
         step_len = 25
         steps = max(int(distance / step_len), 1)

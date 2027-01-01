@@ -1,4 +1,4 @@
-"""When the bot plays by itself: at some hours of some days, or in turns of play and rest."""
+"""When the bot plays by itself: at some hours of some days, or in turns of play and rest, with a pause every day if wanted."""
 import ctypes
 import re
 import sys
@@ -30,7 +30,8 @@ def parse_days(text):
 
 
 class FarmSchedule:
-    def __init__(self, mode="off", days=ALL_DAYS, start="18:00", hours=3.0, play_minutes=120, rest_minutes=30, on_break="wait"):
+    def __init__(self, mode="off", days=ALL_DAYS, start="18:00", hours=3.0, play_minutes=120, rest_minutes=30, on_break="wait",
+                 pause=None):
         self.mode = mode
         self.days = {int(day) for day in parse_days(days)}
         self.start = parse_time(start)
@@ -38,23 +39,50 @@ class FarmSchedule:
         self.play = timedelta(minutes=max(1, int(play_minutes)))
         self.rest = timedelta(minutes=max(1, int(rest_minutes)))
         self.on_break = on_break if on_break in BREAK_ACTIONS else "wait"
+        # The hours of every day when it never plays: (from, to), also past midnight.
+        self.pause = tuple(parse_time(value) for value in pause) if pause else None
 
     @classmethod
     def load(cls):
         config = load_toml_as_dict("cfg/general_config.toml")
         mode = config.get("schedule_mode", "off")
+        pause = (config.get("schedule_pause_from", "00:00"), config.get("schedule_pause_to", "08:00")) if config.get("schedule_pause", False) else None
         if mode not in MODES - {"off"}:
-            return None
+            mode = "off"
+            if not pause:
+                return None
         try:
             return cls(mode, config.get("schedule_days", ALL_DAYS), config.get("schedule_start", "18:00"),
                        config.get("schedule_hours", 3), config.get("schedule_play_minutes", 120),
-                       config.get("schedule_rest_minutes", 30), config.get("schedule_break", "wait"))
+                       config.get("schedule_rest_minutes", 30), config.get("schedule_break", "wait"), pause)
         except (TypeError, ValueError) as error:
             print(f"The schedule cannot be used ({error}): playing without it.")
             return None
 
     def break_until(self, now, began):
         """When the break of this moment ends, or None when it is time to play. began: when the bot was started."""
+        until = now
+        # A break may end inside another one. The limit is for hours that leave no time to play.
+        for _ in range(20):
+            end = self._pause_until(until) or self._turn_until(until, began)
+            if end is None:
+                break
+            until = end
+        return until if until > now else None
+
+    def _pause_until(self, now):
+        if not self.pause or self.pause[0] == self.pause[1]:
+            return None
+        start, end = self.pause
+        inside = start <= now.time() < end if start < end else now.time() >= start or now.time() < end
+        if not inside:
+            return None
+        until = datetime.combine(now.date(), end)
+        return until if until > now else until + timedelta(days=1)
+
+    def _turn_until(self, now, began):
+        if self.mode == "off":
+            return None
         if self.mode == "cycle":
             into = (now - began) % (self.play + self.rest)
             return None if into < self.play else now + self.play + self.rest - into

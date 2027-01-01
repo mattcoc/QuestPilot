@@ -191,6 +191,8 @@ def apply_play_order(queue_data):
 
 # Screen state checks (state_checker_loop): seconds between checks, and how often a full check runs while playing.
 STATE_CHECK_INTERVAL = 0.1
+LOADING_RESTART_SECONDS = 150
+UNKNOWN_SCREEN_RESTART_SECONDS = 90
 STATE_CHECK_INTERVAL_PLAYING = 0.3
 STATE_CHECK_INTERVAL_MENUS = 0.5
 PLAYER_SEEN_SECONDS = 1.0
@@ -265,6 +267,9 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             self.state_checker_thread = None
             self._app_check = None
             self.dead_checks = 0
+            self.loading_since = None
+            self.loading_restarts = 0
+            self.unknown_since = None
             self.update_trophy_observer()
 
             self.run_for_minutes = int(load_toml_as_dict("cfg/general_config.toml")['run_for_minutes'])
@@ -347,15 +352,50 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
         def should_rest(self):
             return bool(self.runtime_control and self.runtime_control.should_rest())
 
+        def restart_emulator(self):
+            if not self.window_controller.restart_emulator():
+                return False
+            now = time.time()
+            self.time_since_checked_if_brawl_stars_crashed = now
+            self.Play.time_since_detections.update(player=now, enemy=now)
+            self.frozen_screen_watch.reset()
+            return True
+
+        def check_loading(self, state, now):
+            """The loading screen that never ends: restart the game, and the emulator when that was not enough."""
+            if state != "loading":
+                self.loading_since = None
+                if state == "lobby":
+                    self.loading_restarts = 0
+                return
+            self.loading_since = self.loading_since or now
+            waited = now - self.loading_since
+            if waited < LOADING_RESTART_SECONDS * (1 if self.loading_restarts < 3 else 2):
+                return
+            self.loading_since = None
+            self.loading_restarts += 1
+            print(f"Still loading after {waited:.0f}s -- restarting")
+            if self.loading_restarts < 2 or not self.restart_emulator():
+                self.restart_brawl_stars()
+
+        def check_unknown_screen(self, state, now):
+            """A screen that is not recognised and where no brawler shows up is not a match: restart the game."""
+            if state != "match":
+                self.unknown_since = None
+                return
+            self.unknown_since = max(self.unknown_since or now, *self.Play.time_since_detections.values())
+            if now - self.unknown_since < UNKNOWN_SCREEN_RESTART_SECONDS:
+                return
+            print(f"Unknown screen for {now - self.unknown_since:.0f}s -- restarting Brawl Stars")
+            save_screen("unknown_screen", self.window_controller.screenshot())
+            self.unknown_since = None
+            self.restart_brawl_stars()
+
         def reconnect_or_restart(self):
             """Get the picture back: connect again, else restart the emulator, else the game."""
             if self.window_controller.reconnect_scrcpy():
                 return
-            if self.window_controller.restart_emulator():
-                now = time.time()
-                self.time_since_checked_if_brawl_stars_crashed = now
-                self.Play.time_since_detections.update(player=now, enemy=now)
-                self.frozen_screen_watch.reset()
+            if self.restart_emulator():
                 return
             print("Reconnect failed -- restarting Brawl Stars")
             self.restart_brawl_stars()
@@ -494,6 +534,8 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
             if self.Time_management.state_check():
                 state = self.get_latest_state()
                 if state is not None:
+                    self.check_loading(state, time.time())
+                    self.check_unknown_screen(state, time.time())
                     self.handle_detected_state(state)
             if self.Time_management.no_detections_check():
                 unseen_for = time.time() - self.Play.time_since_detections["player"]

@@ -8,6 +8,7 @@ const PARAMS = {
     alone: ["Wait for teammates when alone against more enemies", "Fight on when alone against more enemies"],
     distance: ["Fight from farther away", "Fight from closer"],
     ball: ["Finish the fight before going for the ball", "Leave the fight sooner to go for the ball"],
+    far_shots: ["Shoot at far enemies even with little ammo", "With little ammo, save the shots for close enemies"],
 };
 const ROLES = { "Damage Dealer": "Damage dealers", Marksman: "Marksmen", Controller: "Controllers", Tank: "Tanks", Support: "Supports", Artillery: "Artillery", Assassin: "Assassins" };
 const OBJECTIVES = { win: "when playing to win", damage: "when playing for damage", defeat: "when playing to defeat enemies", heal: "when playing to heal" };
@@ -27,7 +28,7 @@ function suggestion(item) {
 
 function trial(item) {
     const done = Math.min(item.usual, item.changed);
-    return `<li class="trial"><div><p class="quest-title">${change(item)}</p><p class="muted">${where(item)}${["position", "alone"].includes(item.param) ? "" : `: ${t("{to} instead of {from} of the original value", { to: percent(item.to), from: percent(item.from) })}`}</p></div>
+    return `<li class="trial"><div><p class="quest-title">${change(item)}</p><p class="muted">${where(item)}${["position", "alone", "far_shots"].includes(item.param) ? "" : `: ${t("{to} instead of {from} of the original value", { to: percent(item.to), from: percent(item.from) })}`}</p></div>
         <div class="progress">${bar(done, item.goal, change(item))}<span class="num">${t("{a} matches with the change, {b} without", { a: item.changed, b: item.usual })}</span></div></li>`;
 }
 

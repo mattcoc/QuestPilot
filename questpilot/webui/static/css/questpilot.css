@@ -41,9 +41,8 @@
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { scrollbar-width: thin; scrollbar-color: var(--muted) transparent; }
-html::-webkit-scrollbar { width: 6px; height: 6px; }
-html::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 6px; }
+html { scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--text); }
 h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
 ul { list-style: none; }
@@ -71,6 +70,7 @@ main:focus { outline: none; }
 .run-state[data-on] { color: var(--yellow); }
 .support { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; margin-left: -8px; padding: 0 10px; border-radius: 4px; text-decoration: none; font: 400 16px var(--sign); }
 .support:hover { background: #ffffff1a; }
+.support svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .discord { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -16px; border-radius: 4px; }
 .discord:hover { background: var(--discord); }
 
@@ -84,7 +84,7 @@ main { flex: 1; width: 100%; max-width: 1360px; margin: 0 auto; padding: 32px 32
 .community .btn { min-height: 52px; border-color: var(--discord); background: var(--discord); color: #fff; font-size: 18px; white-space: nowrap; }
 .community .btn:hover { border-color: #4752c4; background: #4752c4; }
 .community :focus-visible { outline-color: var(--on-dark); }
-.discord-logo { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 10px; background: var(--discord); }
+.discord-logo { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 10px; background: var(--discord); color: #fff; }
 
 .credits { padding: 16px 32px 24px; text-align: center; font-size: 13px; color: var(--muted); }
 
@@ -214,6 +214,8 @@ input[type="checkbox"] { width: 22px; height: 22px; margin: 0; accent-color: var
 .setting p { font-size: 14px; color: var(--muted); }
 .setting > input[type="checkbox"] { justify-self: end; }
 .setting .with-btn { display: flex; gap: 6px; }
+.setting .with-btn input { flex: 1; min-width: 0; }
+.setting .with-btn .btn { flex: none; white-space: nowrap; }
 .days { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .days label { display: flex; align-items: center; gap: 6px; font-weight: 400; }
 .settings h2:not(:first-child) { margin-top: 40px; }
@@ -223,6 +225,18 @@ input[type="checkbox"] { width: 22px; height: 22px; margin: 0; accent-color: var
 
 dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 28px; border: 0; border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: 0 16px 48px #0006; }
 dialog::backdrop { background: #0f1112b3; }
+dialog.guide { width: min(700px, calc(100vw - 32px)); }
+.guide h3 { margin-top: 24px; }
+.guide-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.guide-list li { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.guide-list a { font-weight: 600; }
+.guide-list.steps { counter-reset: step; }
+.guide-list.steps li { grid-template-columns: minmax(0, 1fr) auto; counter-increment: step; }
+.guide-list.steps span::before { content: counter(step) ". "; font-weight: 600; }
+.guide p.muted { margin-top: 20px; }
+@media (max-width: 560px) {
+    .guide-list li { grid-template-columns: minmax(0, 1fr); }
+}
 dialog form, dialog .stack { display: grid; gap: 16px; margin-top: 16px; }
 dialog .actions { justify-content: flex-end; margin-top: 8px; }
 .check { display: flex; gap: 12px; align-items: flex-start; }
@@ -255,7 +269,7 @@ dialog .actions { justify-content: flex-end; margin-top: 8px; }
     .community { grid-template-columns: auto minmax(0, 1fr); gap: 16px; width: calc(100% - 32px); padding: 20px; }
     .community .btn { grid-column: 1 / -1; }
     .discord-logo { width: 56px; height: 56px; }
-    .discord-logo img { width: 34px; height: 26px; }
+    .discord-logo img { width: 32px; height: 24px; }
     .now h1 { font-size: 30px; }
     .portrait.big { width: 72px; height: 72px; }
     .now { gap: 14px; }
@@ -276,4 +290,4 @@ dialog .actions { justify-content: flex-end; margin-top: 8px; }
     .rate .bar { display: none; }
     .toast { bottom: 76px; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

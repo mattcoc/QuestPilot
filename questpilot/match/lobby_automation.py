@@ -101,15 +101,13 @@ class LobbyAutomation:
 
     def select_brawler(self, brawler, get_latest_state, stop_event=None, runtime_control=None, can_select=None):
         self.window_controller.screenshot()
-        wr = self.window_controller.width_ratio
-        hr = self.window_controller.height_ratio
         brawler = str(brawler).lower().strip()
         normalized_brawler = normalize_brawler_filename(brawler)
         brawler_info = load_brawlers_info().get(normalized_brawler, {})
         brawler_search_name = brawler_info.get("actual_name") or normalized_brawler
 
         x, y = load_toml_as_dict("cfg/buttons_config.toml")["brawlers_menu"]
-        self.window_controller.click(x, y, already_include_ratio=False)
+        self.window_controller.click(x, y, already_include_ratio=False, key="brawlers_menu")
         sleep_ui(1.25)
         # The state checker looks at menu screens every half second: the lobby may still be the latest state shortly
         # after the brawler menu opened.
@@ -153,7 +151,7 @@ class LobbyAutomation:
                 return "failed"
 
             first_brawler_x, first_brawler_y = load_toml_as_dict("cfg/buttons_config.toml")["first_brawler_icon"]
-            self.window_controller.click(first_brawler_x, first_brawler_y, already_include_ratio=False)
+            self.window_controller.click(first_brawler_x, first_brawler_y, already_include_ratio=False, key="first_brawler_icon")
             if self._sleep_interruptible(1, runtime_control, stop_event):
                 print("Brawler selection aborted by user.")
                 return "aborted"
@@ -166,7 +164,7 @@ class LobbyAutomation:
                 return "failed"
 
             select_x, select_y = load_toml_as_dict("cfg/buttons_config.toml")["select_brawler"]
-            self.window_controller.click(select_x, select_y, already_include_ratio=False)
+            self.window_controller.click(select_x, select_y, already_include_ratio=False, key="select_brawler")
             if self._sleep_interruptible(1.5, runtime_control, stop_event):
                 print("Brawler selection aborted by user.")
                 return "aborted"

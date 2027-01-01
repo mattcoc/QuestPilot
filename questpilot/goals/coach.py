@@ -16,16 +16,17 @@ from questpilot.utils import config_bool, load_brawlers_info, load_toml_as_dict,
 
 FILE = "coach.json"
 LOCK = threading.RLock()
-KEEP_MATCHES, KEEP_CHANGES = 3000, 60
+KEEP_MATCHES, KEEP_CHANGES, SHOWN_CHANGES = 3000, 300, 60
 PARAMS = {
     "position": {"step": 1.0, "min": 0.0, "max": 1.0, "objectives": ("win", "defeat", "damage")},
     "retreat": {"step": 0.25, "min": 0.5, "max": 1.5, "objectives": ("win", "defeat", "damage", "heal")},
     "alone": {"step": 1.0, "min": 0.0, "max": 1.0, "objectives": ("win",)},
     "distance": {"step": 0.15, "min": 0.7, "max": 1.3, "objectives": ("win", "defeat", "damage")},
     "ball": {"step": 0.5, "min": 0.5, "max": 2.0, "objectives": ("win",)},
+    "far_shots": {"step": 1.0, "min": 0.0, "max": 1.0, "objectives": ("win", "defeat", "damage")},
 }
-ABORT_MATCHES, HALF_MATCHES, FULL_MATCHES = 8, 15, 30
-SURE, WORSE = 1.7, -2.0
+ABORT_MATCHES, HALF_MATCHES, FULL_MATCHES, LONG_MATCHES = 8, 15, 30, 60
+SURE, PROMISING, WORSE = 1.7, 1.0, -2.0
 MIN_MINUTES, MAX_MINUTES = 0.4, 8
 BIAS = 0.4
 # Chance of a suggestion when all the brawlers are really the same: to show it as a first sign, and to call it sure.
@@ -40,7 +41,8 @@ TEXTS = {
     "best_heal": "{name} heals {rate} health a minute, your other brawlers {others}. Better to choose it for those quests.",
     "deaths": "{name} is defeated {rate} times a match, your other brawlers {others}. It may need more upgrades or a play style of its own.",
 }
-PARAM_NAMES = {"position": "positioning in fights", "retreat": "when to retreat", "alone": "waiting for teammates when alone against more enemies", "distance": "fighting distance", "ball": "leaving a fight for the ball"}
+PARAM_NAMES = {"position": "positioning in fights", "retreat": "when to retreat", "alone": "waiting for teammates when alone against more enemies", "distance": "fighting distance", "ball": "leaving a fight for the ball",
+               "far_shots": "shooting at far enemies with little ammo"}
 
 
 def empty():
@@ -126,7 +128,7 @@ def verdict(matches, objective):
     if (n >= ABORT_MATCHES and t <= WORSE) or (n >= HALF_MATCHES and gain <= 0):
         decision = "rejected"
     elif n >= FULL_MATCHES:
-        decision = "adopted" if t >= SURE else "rejected"
+        decision = "adopted" if t >= SURE else "rejected" if t < PROMISING or n >= LONG_MATCHES else None
     return decision, gain, len(usual), len(changed)
 
 
@@ -135,18 +137,25 @@ def counts_in(param, mode):
     return param != "ball" or mode in BALL_MODES
 
 
-def next_trial(tuned, objective, last, mode=None):
-    """The next value to try after the last one: every number of the play style in turn, up and then down."""
-    options = [(name, sign) for name, p in PARAMS.items() if objective in p["objectives"] for sign in (1, -1)]
-    start = options.index(tuple(last)) + 1 if last and tuple(last) in options else 0
-    for name, sign in options[start:] + options[:start]:
-        if not counts_in(name, mode):
+def promise(tried):
+    """How much a change is worth trying again after the trials that dropped it; 0 when it was never tried."""
+    matches = sum(c["matches"] for c in tried)
+    return sum(c["gain"] * c["matches"] for c in tried) / (matches + 2 * FULL_MATCHES) - 0.1 * len(tried)
+
+
+def next_trial(tuned, objective, tried, mode=None):
+    """The next value to try: first what was never tried, then what nearly made it, last what did worse."""
+    options = []
+    for name, p in PARAMS.items():
+        if objective not in p["objectives"] or not counts_in(name, mode):
             continue
-        p, value = PARAMS[name], tuned.get(name, 1.0)
-        new = round(max(p["min"], min(p["max"], value + sign * p["step"])), 2)
-        if new != value:
-            return {"param": name, "sign": sign, "from": value, "to": new}
-    return None
+        value = tuned.get(name, 1.0)
+        for sign in (1, -1):
+            new = round(max(p["min"], min(p["max"], value + sign * p["step"])), 2)
+            if new != value:
+                before = [c for c in tried if (c["param"], c["from"], c["to"]) == (name, value, new)]
+                options.append((promise(before), {"param": name, "sign": sign, "from": value, "to": new}))
+    return max(options, key=lambda option: option[0])[1] if options else None
 
 
 def read_digits(ocr, frame, x, y, half):
@@ -203,7 +212,7 @@ class Coach:
             if not self.measurable(brawler, objective) or ("param" in trial and not counts_in(trial["param"], mode)):
                 return
             if "param" not in trial:
-                found = next_trial(self.values, objective, trial.get("last"), mode)
+                found = next_trial(self.values, objective, [c for c in data["changes"] if c["group"] == group], mode)
                 if not found:
                     return
                 data["last_trial"] += 1
@@ -252,7 +261,7 @@ class Coach:
             data["tuned"].setdefault(group, {})[trial["param"]] = trial["to"]
         data["changes"].append({"time": time.time(), "group": group, "param": trial["param"], "from": trial["from"], "to": trial["to"],
                                 "decision": decision, "gain": round(gain, 3), "matches": usual + changed})
-        data["trials"][group] = {"last": [trial["param"], trial["sign"]]}
+        data["trials"][group] = {}
         print(f"Coach: {PARAM_NAMES[trial['param']]} at {trial['to']:.0%} {decision} after {usual + changed} matches.")
 
 
@@ -342,7 +351,7 @@ def report():
             own = [m for m in matches if m["trial"] == trial["id"]]
             _, gain, usual, changed = verdict(own, group.rsplit("|", 1)[1])
             trials.append(named(group, {"param": trial["param"], "from": trial["from"], "to": trial["to"], "usual": usual, "changed": changed,
-                                        "goal": FULL_MATCHES, "last": max((m["time"] for m in own), default=trial["since"])}))
+                                        "goal": FULL_MATCHES if min(usual, changed) < FULL_MATCHES else LONG_MATCHES, "last": max((m["time"] for m in own), default=trial["since"])}))
     brawlers = []
     for name in {m["brawler"] for m in matches}:
         own = [m for m in matches if m["brawler"] == name]
@@ -356,7 +365,7 @@ def report():
         "suggestions": suggestions(data, load_record(), load_brawlers_info()),
         "trials": sorted(trials, key=lambda item: -item["last"]),
         "online": summary(),
-        "changes": [named(c["group"], c) for c in reversed(data["changes"])],
+        "changes": [named(c["group"], c) for c in reversed(data["changes"][-SHOWN_CHANGES:])],
         "brawlers": sorted(brawlers, key=lambda row: -row["matches"])}
 
 
